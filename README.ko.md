@@ -2,9 +2,9 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-Claude Code가 붙는 API 대상을 메뉴바에서 전환하는 macOS 앱이다. 공식 Anthropic API,
-LM Studio, Strata 엔진, 그리고 사용자가 선언한 Anthropic 호환 엔드포인트 네 곳 사이를
-오가며, 컨텍스트 창은 엔진이 실제로 RAM에 상주시킬 수 있는 분량에 맞춘다.
+Claude Code가 붙는 API 대상을 메뉴바에서 전환하는 macOS 앱이다. 공식 Anthropic API(구독 OAuth),
+콘솔 API 크레딧(`apiKeyHelper` + macOS 키체인), 하이브리드 모드(메인 대화는 구독 OAuth 유지 + 무거운 작업은 내장 콘솔 MCP 에이전트 위임),
+LM Studio, Strata 엔진, 그리고 사용자가 선언한 Anthropic 호환 엔드포인트 여섯 곳 사이를 오가며, 로컬 엔진의 컨텍스트 창은 엔진이 실제로 RAM에 상주시킬 수 있는 분량에 맞춘다.
 
 전환 도구 이상인 부분은 여기 있다. 엔진 자기 로그에서 빈 RAM에 들어가는 KV 캐시 분량과
 콜드 프롬프트 재읽기 속도를 측정해, 그 두 값에서 나오는 컨텍스트 창을 settings.json에 쓴다.
@@ -238,11 +238,17 @@ lines in the engine log`. 체크 표시는 `Custom endpoint`에 있고 `Official
 ```
   status [--json]                  current backend + detection
   list                             supported backends
-  switch <kind> [--model id]       global switch (official|lmstudio|strata|custom)
+  switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
+  ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
+  sessions [--all] [--json]        list Claude Code session IDs for -s
+  install-cli                      install cc-ask & claude-switch into ~/.local/bin
+  console set [--key K|--stdin] [--model id]
+                                   store Console API key in macOS Keychain
+  console show | console clear     print status / remove Console API key
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    declare one Anthropic-compatible endpoint
   custom show | custom clear       print / remove the declared endpoint
-  models <kind>                    detected models (n_ctx included)
+  models <kind>                    detected models (n_ctx / max_input_tokens)
   check <kind>                     POST /v1/messages round trip
   profile <kind> [--model id]      write a session profile + print its command
   policy [kind] [flags] [--json]   auto-compact window / resident budget
@@ -251,6 +257,15 @@ lines in the engine log`. 체크 표시는 `Custom endpoint`에 있고 `Official
   statusline                       (claude statusLine hook: stdin JSON -> one line)
   backups                          backup list
   restore <file|latest>            restore a backup
+```
+
+멀티 세션 환경에서 특정 세션 ID(전체 UUID 또는 고유 앞자리)를 지정해 콘솔 크레딧(`-p` 단발 호출)으로 질문하려면 `install.sh` 또는 `claude-switch install-cli`가 `~/.local/bin`에 설치하는 `cc-ask` 단축 명령을 쓴다:
+
+```bash
+cc-ask -l                                   # 현재 프로젝트/워크트리의 세션 ID·브랜치·최근 프롬프트 조회
+cc-ask -s 17c91624 "이어서 분석해줘"         # 특정 세션 ID(또는 고유 앞자리)에 이어서 질문
+cc-ask -s 17c91624 -f "읽기 전용 질문"       # 원본 세션 기록을 수정하지 않고 맥락만 복제해 질문
+! cc-ask -s 17c91624 "열린 창 내부 질문"     # 열린 Claude Code 대화창(!) 내부 호출 (자동 --fork-session)
 ```
 
 `CLAUDE_CONFIG_DIR` 는 Claude Code가 따르는 것과 같은 규칙으로 따른다. 시험 절차가

@@ -2,9 +2,11 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-A macOS menu bar app that repoints Claude Code between the official Anthropic API,
+A macOS menu bar app that repoints Claude Code between the official Anthropic API
+(OAuth subscription), Console API credits (`apiKeyHelper` backed by macOS Keychain),
+Hybrid mode (OAuth main chat + built-in `stdio` Console MCP agent for heavy tasks),
 LM Studio, a Strata engine, or one Anthropic-compatible endpoint you declare, and
-sizes the context window to what your engine can actually keep in RAM.
+sizes a local context window to what your engine can actually keep in RAM.
 
 The part that is not just a switcher: it reads the engine's own log to measure how
 much KV cache fits in free memory and how fast the engine re-reads a cold prompt,
@@ -246,11 +248,17 @@ status check runs it shows `hourglass`.
 ```
   status [--json]                  current backend + detection
   list                             supported backends
-  switch <kind> [--model id]       global switch (official|lmstudio|strata|custom)
+  switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
+  ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
+  sessions [--all] [--json]        list Claude Code session IDs for -s
+  install-cli                      install cc-ask & claude-switch into ~/.local/bin
+  console set [--key K|--stdin] [--model id]
+                                   store Console API key in macOS Keychain
+  console show | console clear     print status / remove Console API key
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    declare one Anthropic-compatible endpoint
   custom show | custom clear       print / remove the declared endpoint
-  models <kind>                    detected models (n_ctx included)
+  models <kind>                    detected models (n_ctx / max_input_tokens)
   check <kind>                     POST /v1/messages round trip
   profile <kind> [--model id]      write a session profile + print its command
   policy [kind] [flags] [--json]   auto-compact window / resident budget
@@ -259,6 +267,15 @@ status check runs it shows `hourglass`.
   statusline                       (claude statusLine hook: stdin JSON -> one line)
   backups                          backup list
   restore <file|latest>            restore a backup
+```
+
+For multi-session setups, `install.sh` (or `claude-switch install-cli`) installs `cc-ask` into `~/.local/bin` so a specific session ID (or unique prefix) can be queried via single-shot Console credit (`-p`) without colliding with sibling sessions:
+
+```bash
+cc-ask -l                                   # list session IDs, branches, and last prompts in this project/worktrees
+cc-ask -s 17c91624 "continue analysis"      # resume that exact session ID or unique prefix
+cc-ask -s 17c91624 -f "read-only question"  # fork context without mutating the session transcript
+! cc-ask -s 17c91624 "inside open TUI"      # inside an open Claude Code TUI (`!`), auto-enables --fork-session
 ```
 
 `CLAUDE_CONFIG_DIR` is honoured exactly as Claude Code honours it, which is how the
