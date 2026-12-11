@@ -68,6 +68,21 @@ func cliMain(_ args: [String]) -> Int32 {
     case MANAGED_MCP_ARG:
         return mcpServerMain()
 
+    case "ask":
+        return askMain(rest)
+
+    case "sessions":
+        return sessionsMain(rest)
+
+    case "install-cli":
+        let res = installCLIShortcuts(targetDir: opt("--dir"))
+        guard res.ok else {
+            print("failed to install CLI shortcuts: \(res.error ?? "unknown")")
+            return 1
+        }
+        for p in res.paths { print("installed: \(p)") }
+        return 0
+
     case "console":
         // console set [--key K | --stdin] [--model id] | show | clear
         switch rest.first ?? "show" {

@@ -11,5 +11,6 @@ xattr -dr com.apple.quarantine /Applications/ClaudeAPISwitch.app 2>/dev/null || 
 # com.apple.provenance cannot be stripped, so re-signing warns; the bundle is already
 # ad-hoc signed by the linker, which is all a local LSUIElement app needs.
 codesign --force -s - /Applications/ClaudeAPISwitch.app || echo "note: codesign warned (provenance xattr); ad-hoc signature from the build is kept"
+/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch install-cli || true
 open /Applications/ClaudeAPISwitch.app
-echo "installed. Look for the ⇄ icon in the menu bar."
+echo "installed. Look for the ⇄ icon in the menu bar (CLI shortcuts: cc-ask, claude-switch)."

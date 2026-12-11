@@ -403,12 +403,42 @@ let STRINGS: [String: (String, String)] = [
                             "콘솔 API 키 (sk-ant-…) — macOS 키체인에만 안전하게 저장됩니다:"),
     "dialog.console.key": ("Console API key (sk-ant-…):", "콘솔 API 키 (sk-ant-…):"),
     "dialog.model": ("Model id, optional:", "모델 id (선택):"),
+    "ask.nosessions": ("  (no Claude Code sessions found in this folder — try --all)",
+                       "  (현재 폴더에 기록된 Claude Code 세션이 없습니다 — 전체 조회는 --all)"),
+    "ask.recent": ("Recent sessions (pass short or full ID to -s):",
+                   "최근 세션 목록 (-s 에 앞 8자리 또는 전체 ID 입력):"),
+    "ask.usage": ("""
+    usage: cc-ask [options] "<prompt>"   (alias for: claude-switch ask)
+
+      -s, --session <id>   target a specific session ID or unique prefix (multi-session safe)
+      -f, --fork           read session context without modifying its transcript (auto inside `!`)
+      -c, --continue       explicitly continue most recent session in current directory
+      -l, --list [-a]      list session IDs in current folder (-a / --all for all projects)
+      -m, --model <id>     override model for this call (e.g. claude-opus-5-5)
+      -y, --yolo           allow file edits & tool execution (--dangerously-skip-permissions)
+      --persist            append to session transcript even when invoked inside `!`
+      --json               emit structured JSON output
+    """, """
+    사용법: cc-ask [옵션] "<질문>"   (claude-switch ask 단축 명령)
+
+      -s, --session <id>   특정 세션 ID 또는 고유 앞자리 지정 (멀티 세션 안전)
+      -f, --fork           원본 세션 기록을 건드리지 않고 맥락만 복제해 질문 (`!` 내부에서는 자동 적용)
+      -c, --continue       현재 폴더의 직전 세션에 명시적으로 이어서 질문
+      -l, --list [-a]      현재 폴더 세션 ID 목록 조회 (-a / --all: 전체 프로젝트)
+      -m, --model <id>     이번 호출 모델 지정 (예: claude-opus-5-5)
+      -y, --yolo           파일 수정·명령 실행 권한 허용 (--dangerously-skip-permissions)
+      --persist            열린 대화창(`!`) 내부에서도 세션 기록에 누적 저장 강제
+      --json               JSON 형식으로 결과 출력
+    """),
     "cli.usage": ("""
     claude-switch: Claude Code API switch (menu bar app, CLI mode)
 
       status [--json]                  current backend + detection
       list                             supported backends
       switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
+      ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
+      sessions [--all] [--json]        list Claude Code session IDs for -s
+      install-cli                      install cc-ask & claude-switch into ~/.local/bin
       console set [--key K|--stdin] [--model id]
                                        store Console API key in macOS Keychain
       console show | console clear     print status / remove Console API key
@@ -432,6 +462,9 @@ let STRINGS: [String: (String, String)] = [
       status [--json]                  현재 백엔드 + 감지 결과
       list                             지원 백엔드
       switch <kind> [--model id|auto]  전역 전환 (official|console|hybrid|lmstudio|strata|custom)
+      ask [-s <세션ID>] "<질문>"       특정 세션 단발 콘솔 크레딧 질문 (별칭: cc-ask)
+      sessions [--all] [--json]        세션 ID 목록 조회 (-s 지정용)
+      install-cli                      ~/.local/bin 에 cc-ask · claude-switch 설치
       console set [--key K|--stdin] [--model id]
                                        콘솔 API 키를 macOS 키체인에 저장
       console show | console clear     콘솔 API 키 상태 출력 / 삭제
