@@ -9,6 +9,7 @@ struct SessionLoad {
     var used: Int          // tokens in context (input + cache create + cache read)
     var window: Int?       // the window Claude Code believes it has
     var budget: Int?       // our resident budget per session
+    var costUsd: Double? = nil
     var at: Date
 
     var pctWindow: Double? {
@@ -41,6 +42,7 @@ struct WatchState: Codable {
         var used: Int
         var window: Int?
         var budget: Int?
+        var costUsd: Double?
     }
     var engine: Eng?
     var sessions: [String: Live]?
@@ -108,7 +110,7 @@ enum Watch {
         return (st.sessions ?? [:]).values.compactMap { l in
             guard Date().timeIntervalSince(l.at) < under else { return nil }
             return SessionLoad(id: "", project: l.project, model: l.model, used: l.used,
-                               window: l.window, budget: l.budget, at: l.at)
+                               window: l.window, budget: l.budget, costUsd: l.costUsd, at: l.at)
         }.sorted { $0.used > $1.used }
     }
 }
@@ -124,6 +126,7 @@ func statuslineMain() -> Int32 {
     let cw = obj["context_window"] as? [String: Any]
     let used = (cw?["total_input_tokens"] as? Int) ?? 0
     let window = (cw?["context_window_size"] as? Int)
+    let costUsd = (obj["cost"] as? [String: Any])?["total_cost_usd"] as? Double
     let model = ((obj["model"] as? [String: Any])?["display_name"] as? String) ?? ""
     let dir = ((obj["workspace"] as? [String: Any])?["current_dir"] as? String) ?? ""
     let sid = (obj["session_id"] as? String) ?? ""
@@ -153,7 +156,8 @@ func statuslineMain() -> Int32 {
 
     if !sid.isEmpty {
         Watch.record(sessionId: sid, WatchState.Live(at: Date(), project: project, model: model,
-                                                     used: used, window: window, budget: budget))
+                                                     used: used, window: window, budget: budget,
+                                                     costUsd: costUsd))
     }
 
     // Chain the user's own status line (the command in settings.json) and append
@@ -169,6 +173,9 @@ func statuslineMain() -> Int32 {
     seg += fmtTokens(used)
     if let w = window, w > 0 {
         seg += "/" + fmtTokens(w) + " (" + String(Int(Double(used) / Double(w) * 100)) + "%)"
+    }
+    if let c = costUsd, c > 0 {
+        seg += String(format: " · $%.2f", c)
     }
     var parts: [String] = []
     if !head.isEmpty { parts.append(head) }

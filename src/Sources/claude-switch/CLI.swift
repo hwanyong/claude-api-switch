@@ -316,9 +316,14 @@ func cliMain(_ args: [String]) -> Int32 {
         rows.sort { $0.used > $1.used }
         if args.contains("--json") {
             let arr: [[String: Any]] = rows.map {
-                ["project": $0.project, "model": $0.model, "used": $0.used,
-                 "window": $0.window ?? 0, "budget": $0.budget ?? 0,
-                 "at": ISO8601DateFormatter().string(from: $0.at), "source": $0.window == nil ? "transcript" : "statusline"]
+                var d: [String: Any] = [
+                    "project": $0.project, "model": $0.model, "used": $0.used,
+                    "window": $0.window ?? 0, "budget": $0.budget ?? 0,
+                    "at": ISO8601DateFormatter().string(from: $0.at),
+                    "source": $0.window == nil ? "transcript" : "statusline"
+                ]
+                if let c = $0.costUsd { d["cost_usd"] = c }
+                return d
             }
             if let data = try? JSONSerialization.data(withJSONObject: arr, options: [.prettyPrinted]) {
                 print(String(data: data, encoding: .utf8) ?? "")
@@ -342,6 +347,7 @@ func cliMain(_ args: [String]) -> Int32 {
                 if pct >= 100 { line += " ⛔ /compact now" } else if pct >= 80 { line += " ⚠" }
             }
             if !s.model.isEmpty { line += "  " + s.model }
+            if let c = s.costUsd, c > 0 { line += String(format: "  $%.2f", c) }
             print(line)
         }
         return 0
