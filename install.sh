@@ -2,8 +2,10 @@
 # ClaudeAPISwitch.app 설치: zip 풀어 /Applications에 배치하고 ad-hoc 재서명 후 실행
 set -e
 D="${0:A:h}"
-[ -d "$D/dist/ClaudeAPISwitch.app" ] || (cd "$D/dist" && unzip -q ClaudeAPISwitch.app.zip)
-ditto "$D/dist/ClaudeAPISwitch.app" /Applications/ClaudeAPISwitch.app
+# Same folder variable as dist/build_app.sh; unset, the bundle is read from dist/.
+OUT="${CCSWITCH_BUILD_DIR:-$D/dist}"
+[ -d "$OUT/ClaudeAPISwitch.app" ] || (cd "$OUT" && unzip -q ClaudeAPISwitch.app.zip)
+ditto "$OUT/ClaudeAPISwitch.app" /Applications/ClaudeAPISwitch.app
 # A Release download carries com.apple.quarantine, and an ad-hoc signature is not
 # notarized, so Gatekeeper would refuse to open the bundle. A binary you built
 # yourself never has that flag; you chose to run this script, so it is dropped here.

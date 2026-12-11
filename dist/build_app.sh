@@ -8,12 +8,19 @@ SRC="$DIST/../src"
 VERSION="${CCSWITCH_VERSION:-0.1.0}"
 # A release tag reads v0.1.0; the bundle's two version fields should read 0.1.0.
 VERSION="${VERSION#v}"
+# CCSWITCH_BUILD_DIR moves every build product (SwiftPM scratch, .app, zip) to that
+# folder. Set it to a local disk when the checkout is on SMB: codesign rejects a
+# bundle freshly written there. Unset, products go to src/.build and dist/ as before.
+OUT="${CCSWITCH_BUILD_DIR:-$DIST}"
+SCRATCH="${CCSWITCH_BUILD_DIR:+$CCSWITCH_BUILD_DIR/swiftpm}"
+SCRATCH="${SCRATCH:-$SRC/.build}"
+mkdir -p "$OUT"
 cd "$SRC"
-swift build -c release
-APP="$DIST/ClaudeAPISwitch.app"
+swift build -c release --scratch-path "$SCRATCH"
+APP="$OUT/ClaudeAPISwitch.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp .build/release/claude-switch "$APP/Contents/MacOS/claude-switch"
+cp "$SCRATCH/release/claude-switch" "$APP/Contents/MacOS/claude-switch"
 xattr -cs "$APP" 2>/dev/null || true   # codesign refuses bundles with Finder detritus
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,7 +41,7 @@ PLIST
 # com.apple.provenance cannot be stripped, so --force signing warns; the bundle is
 # still ad-hoc signed (linker does it), which is what install.sh relies on.
 codesign --force -s - "$APP" || echo "note: codesign warned (provenance xattr); bundle is linker ad-hoc signed"
-cd "$DIST"
+cd "$OUT"
 rm -f ClaudeAPISwitch.app.zip
 zip -qry ClaudeAPISwitch.app.zip ClaudeAPISwitch.app
 echo "built: $APP (+ zip)"
