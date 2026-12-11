@@ -34,7 +34,7 @@ private func mcpToolDefinitions() -> [[String: Any]] {
                     "files": [
                         "type": "array",
                         "items": ["type": "string"],
-                        "description": "Optional file paths (absolute or relative to workspace) read directly from disk and attached as context."
+                        "description": "Optional file paths read directly from disk and attached as context. Only files under the workspace (the server's working directory) are read; any other path, including a symlink that leads outside it, is refused with error=\"outside_workspace\"."
                     ],
                     "system": [
                         "type": "string",
@@ -74,6 +74,17 @@ private func pickHybridModel(explicit: String?, cfg: StoreConfig, backend: Backe
     return backend.models.first?.id ?? "claude-sonnet-4-6"
 }
 
+/// Resolves `rawPath` (symlinks followed, `..` removed) and returns it only when it lies under
+/// `workspace`. The comparison is per path component, so `/a/bc` is not under `/a/b`.
+private func resolveInsideWorkspace(_ rawPath: String, workspace: URL) -> String? {
+    let full = rawPath.hasPrefix("/") ? rawPath : (workspace.path as NSString).appendingPathComponent(rawPath)
+    let resolved = URL(fileURLWithPath: full).resolvingSymlinksInPath().standardizedFileURL
+    let root = workspace.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+    let parts = resolved.pathComponents
+    guard parts.count > root.count, Array(parts.prefix(root.count)) == root else { return nil }
+    return resolved.path
+}
+
 private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isError: Bool) {
     guard let key = readConsoleKey(), !key.isEmpty else {
         return (T("note.console.nokey"), true)
@@ -91,9 +102,12 @@ private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isErr
     var sections: [String] = []
     let rawFiles = (args["files"] as? [String]) ?? []
     var totalBytes = 0
-    let cwd = FileManager.default.currentDirectoryPath
+    let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     for rawPath in rawFiles {
-        let p = rawPath.hasPrefix("/") ? rawPath : (cwd as NSString).appendingPathComponent(rawPath)
+        guard let p = resolveInsideWorkspace(rawPath, workspace: workspace) else {
+            sections.append("<file path=\"\(rawPath)\" error=\"outside_workspace\" />")
+            continue
+        }
         guard let d = FileManager.default.contents(atPath: p) else {
             sections.append("<file path=\"\(rawPath)\" error=\"unreadable_or_missing\" />")
             continue
