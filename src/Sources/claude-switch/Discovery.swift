@@ -170,6 +170,24 @@ func discoverConsole(cfg: StoreConfig, forceRefresh: Bool = false) -> Backend {
     }
     return b
 }
+
+func discoverHybrid(cfg: StoreConfig, consoleBackend: Backend? = nil) -> Backend {
+    let con = consoleBackend ?? discoverConsole(cfg: cfg)
+    var b = Backend(kind: .hybrid, title: T("menu.hybrid"))
+    b.present = con.present
+    b.serving = con.serving
+    b.base = con.base
+    b.token = con.token
+    b.models = con.models
+    b.notes = con.notes
+    let sel = cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]
+    if let sel = sel, !sel.isEmpty {
+        let hit = con.models.first { $0.id == sel || $0.aliases.contains(sel) }
+        b.model = hit?.id ?? sel
+    }
+    return b
+}
+
 // MARK: - LM Studio (Bionic) discovery
 
 func findLmsBinary() -> String? {

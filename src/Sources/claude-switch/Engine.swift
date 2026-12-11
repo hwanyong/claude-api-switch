@@ -26,7 +26,9 @@ func gatherStatus() -> StatusInfo {
     }
 
     let cus = discoverCustom(cfg: cfg)
-    st.backends = [official, lm, str, cus]
+    let con = discoverConsole(cfg: cfg)
+    let hyb = discoverHybrid(cfg: cfg, consoleBackend: con)
+    st.backends = [official, con, hyb, lm, str, cus]
 
     let conOverrideBase = Paths.consoleBaseOverride.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
     if let base = env[ENV_BASE] {
@@ -48,7 +50,11 @@ func gatherStatus() -> StatusInfo {
     } else {
         st.currentKind = .official
     }
-    st.currentModel = env[ENV_MODEL]
+    if st.currentKind == .hybrid {
+        st.currentModel = cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]
+    } else {
+        st.currentModel = env[ENV_MODEL]
+    }
     st.currentBase = env[ENV_BASE]
     return st
 }
@@ -223,6 +229,46 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
             return SwitchResult(ok: false, message: e.message)
         } catch {
             logEvent("switch.fail", ["to": "console", "error": "\(error)"])
+            return SwitchResult(ok: false, message: "\(error)")
+        }
+
+    case .hybrid:
+        let b = discoverConsole(cfg: cfg, forceRefresh: true)
+        guard b.present else {
+            let msg = T("note.console.nokey")
+            logEvent("switch.fail", ["to": "hybrid", "error": msg])
+            return SwitchResult(ok: false, message: msg)
+        }
+        guard b.serving else {
+            let msg = T("note.console.down")
+            logEvent("switch.fail", ["to": "hybrid", "error": msg])
+            return SwitchResult(ok: false, message: msg)
+        }
+        let sel: String?
+        if let m = model {
+            if m == "auto" || m == "default" || m.isEmpty {
+                Store.setModel(kind: "hybrid", model: nil)
+                sel = Store.load().modelFor?["console"]
+            } else {
+                Store.setModel(kind: "hybrid", model: m)
+                sel = m
+            }
+        } else {
+            sel = cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]
+        }
+        do {
+            let bk = try ed.apply(set: [:], remove: MANAGED_KEYS,
+                                  clearManagedApiKeyHelper: true, tag: "to-hybrid")
+            try ed.setManagedMcpServer(enabled: true, command: selfExe(), extraEnv: mcpExtraEnv())
+            logEvent("switch.ok", ["to": "hybrid", "model": sel ?? "auto",
+                                   "key": b.token ?? "", "backup": bk ?? ""])
+            return SwitchResult(ok: true,
+                message: T("switch.ok") + " → \(T("menu.hybrid")) · \(sel ?? "auto")", backup: bk)
+        } catch let e as SettingsFailure {
+            logEvent("switch.fail", ["to": "hybrid", "error": e.message])
+            return SwitchResult(ok: false, message: e.message)
+        } catch {
+            logEvent("switch.fail", ["to": "hybrid", "error": "\(error)"])
             return SwitchResult(ok: false, message: "\(error)")
         }
 

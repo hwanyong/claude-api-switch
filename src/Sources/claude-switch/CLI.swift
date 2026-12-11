@@ -65,6 +65,9 @@ func cliMain(_ args: [String]) -> Int32 {
         print(k)
         return 0
 
+    case MANAGED_MCP_ARG:
+        return mcpServerMain()
+
     case "console":
         // console set [--key K | --stdin] [--model id] | show | clear
         switch rest.first ?? "show" {

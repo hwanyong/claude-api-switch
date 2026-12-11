@@ -10,6 +10,12 @@ func isManagedApiKeyHelper(_ v: Any?) -> Bool {
     guard let s = v as? String else { return false }
     return s.contains(MANAGED_KEY_HELPER_ARG)
 }
+
+func isManagedMcpServerEntry(_ v: Any?) -> Bool {
+    guard let d = v as? [String: Any], let args = d["args"] as? [String] else { return false }
+    return args.contains(MANAGED_MCP_ARG)
+}
+
 final class SettingsEditor {
     let path: String
 
@@ -55,6 +61,12 @@ final class SettingsEditor {
     func currentHasManagedApiKeyHelper() -> Bool {
         guard let doc = try? readDoc() else { return false }
         return isManagedApiKeyHelper(doc["apiKeyHelper"])
+    }
+
+    func currentHasManagedMcpServer() -> Bool {
+        guard let doc = jsonRead(Paths.claudeJson) as? [String: Any],
+              let servers = doc["mcpServers"] as? [String: Any] else { return false }
+        return isManagedMcpServerEntry(servers[MCP_SERVER_NAME])
     }
 
     // MARK: backups
@@ -170,6 +182,76 @@ final class SettingsEditor {
                 throw SettingsFailure(message: "restore write failed")
             }
             return cur
+        }
+    }
+
+    /// Add or remove only our managed `console-credit` entry in ~/.claude.json "mcpServers".
+    /// Never touches user-defined MCP servers or other top-level keys.
+    func setManagedMcpServer(enabled: Bool, command: String, extraEnv: [String: String] = [:]) throws {
+        try withLock {
+            let mcpPath = Paths.claudeJson
+            let fm = FileManager.default
+            var doc: [String: Any] = [:]
+            var mode = 0o600
+            let exists = fm.fileExists(atPath: mcpPath)
+
+            if exists {
+                if let attrs = try? fm.attributesOfItem(atPath: mcpPath),
+                   let p = attrs[.posixPermissions] as? Int {
+                    mode = p
+                }
+                guard let data = fm.contents(atPath: mcpPath) else {
+                    throw SettingsFailure(message: "cannot read \(mcpPath)")
+                }
+                if String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true {
+                    guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                        throw SettingsFailure(message: ".claude.json is not valid JSON: refusing to modify")
+                    }
+                    doc = obj
+                }
+            } else if !enabled {
+                return
+            }
+
+            var servers = (doc["mcpServers"] as? [String: Any]) ?? [:]
+            if !enabled {
+                guard isManagedMcpServerEntry(servers[MCP_SERVER_NAME]) else { return }
+                servers.removeValue(forKey: MCP_SERVER_NAME)
+            } else {
+                servers[MCP_SERVER_NAME] = [
+                    "type": "stdio",
+                    "command": command,
+                    "args": [MANAGED_MCP_ARG],
+                    "env": extraEnv
+                ] as [String: Any]
+            }
+            doc["mcpServers"] = servers
+
+            var bakPath: String? = nil
+            if exists, let raw = fm.contents(atPath: mcpPath) {
+                let bakDir = Paths.backups + "/mcp"
+                ensureDir(bakDir)
+                let df = DateFormatter()
+                df.dateFormat = "yyyy-MM-dd-HHmmss"
+                let dest = bakDir + "/" + df.string(from: Date()) + (enabled ? "-hybrid.bak" : "-unhybrid.bak")
+                try? raw.write(to: URL(fileURLWithPath: dest), options: .atomic)
+                bakPath = dest
+                if let all = try? fm.contentsOfDirectory(atPath: bakDir).sorted(by: >) {
+                    for old in all.dropFirst(10) { try? fm.removeItem(atPath: bakDir + "/" + old) }
+                }
+            }
+
+            if !jsonWrite(mcpPath, doc, fileMode: mode) {
+                throw SettingsFailure(message: "atomic write to .claude.json failed")
+            }
+            if currentHasManagedMcpServer() != enabled {
+                if let b = bakPath {
+                    try? fm.removeItem(atPath: mcpPath)
+                    try? fm.copyItem(atPath: b, toPath: mcpPath)
+                }
+                throw SettingsFailure(message: ".claude.json verification failed (rolled back)")
+            }
         }
     }
 }
