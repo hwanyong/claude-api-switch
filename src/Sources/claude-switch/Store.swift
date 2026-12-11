@@ -57,11 +57,15 @@ enum Store {
         save(cfg)
     }
 
-    static func setModel(kind: String, model: String) {
+    static func setModel(kind: String, model: String?) {
         var cfg = load()
         var mf = cfg.modelFor ?? [:]
-        mf[kind] = model
-        cfg.modelFor = mf
+        if let m = model, !m.isEmpty {
+            mf[kind] = m
+        } else {
+            mf.removeValue(forKey: kind)
+        }
+        cfg.modelFor = mf.isEmpty ? nil : mf
         save(cfg)
     }
 }

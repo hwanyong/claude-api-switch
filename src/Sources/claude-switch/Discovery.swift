@@ -103,6 +103,73 @@ func discoverCustom(cfg: StoreConfig) -> Backend {
     return b
 }
 
+// MARK: - Console API key discovery (Keychain + GET /v1/models with TTL cache)
+
+private struct ConsoleCacheEntry {
+    var at: Date
+    var base: String
+    var keyMask: String
+    var ok: Bool
+    var models: [ModelInfo]
+    var error: String?
+}
+
+private let consoleCacheLock = NSLock()
+private var consoleCache: ConsoleCacheEntry? = nil
+
+func invalidateConsoleCache() {
+    consoleCacheLock.lock()
+    consoleCache = nil
+    consoleCacheLock.unlock()
+}
+
+func discoverConsole(cfg: StoreConfig, forceRefresh: Bool = false) -> Backend {
+    var b = Backend(kind: .console, title: T("menu.console"))
+    guard let key = readConsoleKey(), !key.isEmpty else { return b }
+    let base = Paths.consoleBase.hasSuffix("/") ? String(Paths.consoleBase.dropLast()) : Paths.consoleBase
+    b.present = true
+    b.base = base
+    b.token = key
+
+    let mask = maskSecret(key)
+    var cached: ConsoleCacheEntry? = nil
+    if !forceRefresh {
+        consoleCacheLock.lock()
+        if let c = consoleCache, c.base == base, c.keyMask == mask,
+           Date().timeIntervalSince(c.at) < 600 {
+            cached = c
+        }
+        consoleCacheLock.unlock()
+    }
+
+    let ok: Bool
+    let models: [ModelInfo]
+    let err: String?
+    if let c = cached {
+        ok = c.ok; models = c.models; err = c.error
+    } else {
+        let r = fetchModels(base: base, token: key)
+        ok = r.ok; models = r.models; err = r.error
+        consoleCacheLock.lock()
+        consoleCache = ConsoleCacheEntry(at: Date(), base: base, keyMask: mask,
+                                         ok: ok, models: models, error: err)
+        consoleCacheLock.unlock()
+    }
+
+    guard ok else {
+        b.notes.append(err ?? "http not ok")
+        return b
+    }
+    b.serving = true
+    b.models = models
+    let sel = cfg.modelFor?["console"]
+    if let sel = sel, !sel.isEmpty {
+        let hit = models.first { $0.id == sel || $0.aliases.contains(sel) }
+        b.model = hit?.id ?? sel
+        if let ctx = hit?.ctx { b.notes.append("ctx \(ctx)") }
+    }
+    return b
+}
 // MARK: - LM Studio (Bionic) discovery
 
 func findLmsBinary() -> String? {

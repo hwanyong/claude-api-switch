@@ -57,20 +57,23 @@ func parseModels(_ data: Data) -> [ModelInfo] {
         info.aliases = (m["aliases"] as? [String]) ?? []
         if let meta = m["meta"] as? [String: Any], let ctx = meta["n_ctx"] as? Int {
             info.ctx = ctx
+        } else if let ctx = m["max_input_tokens"] as? Int {
+            info.ctx = ctx
         }
         out.append(info)
     }
     return out
 }
 
-/// GET /v1/models. Tries auth styles: none, x-api-key, bearer.
+/// GET /v1/models. Tries auth styles: x-api-key + anthropic-version, bearer + anthropic-version, none.
 func fetchModels(base: String, token: String?) -> (ok: Bool, models: [ModelInfo], status: Int, error: String?) {
     let url = base.hasSuffix("/") ? String(base.dropLast()) + "/v1/models" : base + "/v1/models"
-    var attempts: [[String: String]] = [[:]]
+    var attempts: [[String: String]] = []
     if let t = token, !t.isEmpty {
-        attempts.append(["x-api-key": t])
-        attempts.append(["Authorization": "Bearer \(t)"])
+        attempts.append(["x-api-key": t, "anthropic-version": "2023-06-01"])
+        attempts.append(["Authorization": "Bearer \(t)", "anthropic-version": "2023-06-01"])
     }
+    attempts.append([:])
     var last = HTTPResp()
     for h in attempts {
         let r = httpRequest(url, headers: h)

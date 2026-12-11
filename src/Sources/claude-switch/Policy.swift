@@ -136,6 +136,9 @@ func kindTitle(_ k: BackendKind) -> String {
     case .lmstudio: return T("menu.lmstudio")
     case .strata: return T("menu.strata")
     case .official: return T("menu.official")
+    case .console: return T("menu.console")
+    case .hybrid: return T("menu.hybrid")
+    case .custom: return T("menu.custom")
     default: return k.rawValue
     }
 }

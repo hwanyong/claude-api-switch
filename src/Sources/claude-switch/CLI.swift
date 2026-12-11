@@ -55,10 +55,75 @@ func cliMain(_ args: [String]) -> Int32 {
         return 0
 
     case "list":
-        var kinds = ["official", "lmstudio", "strata"]
+        var kinds = ["official", "console", "hybrid", "lmstudio", "strata"]
         if Store.load().custom?.base.isEmpty == false { kinds.append("custom") }
         for k in kinds { print(k) }
         return 0
+
+    case MANAGED_KEY_HELPER_ARG:
+        guard let k = readConsoleKey(), !k.isEmpty else { return 1 }
+        print(k)
+        return 0
+
+    case "console":
+        // console set [--key K | --stdin] [--model id] | show | clear
+        switch rest.first ?? "show" {
+        case "set":
+            var rawKey = opt("--key")
+            if rawKey == nil && (args.contains("--stdin") || isatty(STDIN_FILENO) == 0) {
+                let d = FileHandle.standardInput.readDataToEndOfFile()
+                rawKey = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let k = rawKey, !k.isEmpty {
+                guard writeConsoleKey(k) else {
+                    print("failed to store Console API key in Keychain")
+                    return 1
+                }
+                invalidateConsoleCache()
+            } else if readConsoleKey() == nil {
+                print("usage: console set [--key K | --stdin] [--model id|auto]")
+                return 2
+            }
+            if let m = opt("--model") {
+                if m == "auto" || m == "default" || m.isEmpty {
+                    Store.setModel(kind: "console", model: nil)
+                } else {
+                    Store.setModel(kind: "console", model: m)
+                }
+            }
+            let curKey = readConsoleKey() ?? ""
+            logEvent("console.set", ["key": curKey, "model": opt("--model") ?? ""])
+            let b = discoverConsole(cfg: Store.load(), forceRefresh: true)
+            print("console keychain: \(maskSecret(curKey))  base: \(b.base ?? "")")
+            guard b.serving else { print(T("note.console.down")); return 1 }
+            print("serving: \(b.models.count) models")
+            for m in b.models.prefix(12) {
+                let ctx = m.ctx.map { " ctx=\($0)" } ?? ""
+                print("  " + m.id + ctx)
+            }
+            return 0
+        case "show":
+            guard let k = readConsoleKey(), !k.isEmpty else { print("no console key in Keychain"); return 1 }
+            print("keychain: \(maskSecret(k))")
+            print("base: \(Paths.consoleBase)")
+            print("model: \(Store.load().modelFor?["console"] ?? "auto")")
+            return 0
+        case "clear":
+            let cur = gatherStatus().currentKind
+            if cur == .console || cur == .hybrid {
+                _ = switchTo(.official)
+            }
+            _ = deleteConsoleKey()
+            Store.setModel(kind: "console", model: nil)
+            Store.setModel(kind: "hybrid", model: nil)
+            invalidateConsoleCache()
+            logEvent("console.clear")
+            print("cleared")
+            return 0
+        default:
+            print("usage: console set [--key K | --stdin] [--model id|auto] | show | clear")
+            return 2
+        }
 
     case "custom":
         // custom set --base URL [--token K] [--model id] [--title NAME] | show | clear
@@ -108,7 +173,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "switch":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: switch official|lmstudio|strata|custom [--model id] [--no-autostart]"); return 2
+            print("usage: switch official|console|hybrid|lmstudio|strata|custom [--model id|auto] [--no-autostart]"); return 2
         }
         let r = switchTo(kind, model: opt("--model"), autoStart: !args.contains("--no-autostart"))
         print(r.message)
@@ -116,7 +181,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "models":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: models lmstudio|strata|custom"); return 2
+            print("usage: models console|hybrid|lmstudio|strata|custom"); return 2
         }
         guard let b = backendFor(kind), b.serving else { print("not serving"); return 1 }
         for m in b.models {
@@ -128,7 +193,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "check":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: check official|lmstudio|strata|custom"); return 2
+            print("usage: check official|console|hybrid|lmstudio|strata|custom"); return 2
         }
         if kind == .official {
             let kc = runProcess("/usr/bin/security",
@@ -142,7 +207,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "profile":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: profile lmstudio|strata [--model id] [--statusline|--no-statusline]"); return 2
+            print("usage: profile console|hybrid|lmstudio|strata|custom [--model id] [--statusline|--no-statusline]"); return 2
         }
         let line: Bool? = args.contains("--no-statusline") ? false : (args.contains("--statusline") ? true : nil)
         if let p = writeProfileFile(kind: kind, model: opt("--model"), statusLine: line) {

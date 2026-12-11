@@ -25,7 +25,7 @@ let MANAGED_KEYS = [ENV_BASE, ENV_TOKEN, ENV_MODEL, ENV_SMALL, ENV_SONNET,
 // MARK: - Model types
 
 enum BackendKind: String, Codable {
-    case official, lmstudio, strata, custom, unknown
+    case official, console, hybrid, lmstudio, strata, custom, unknown
 }
 
 struct ModelInfo {
@@ -61,16 +61,25 @@ enum Paths {
     // Claude Code honors CLAUDE_CONFIG_DIR; follow the same rule so tests can isolate.
     static let configDirOverride = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"]
     static var claudeDir: String { configDirOverride ?? home + "/.claude" }
+    static var claudeJson: String {
+        if let override = configDirOverride { return override + "/.claude.json" }
+        return home + "/.claude.json"
+    }
     static var settings: String { claudeDir + "/settings.json" }
     static var profiles: String { claudeDir + "/profiles" }
-    static let appSupport = home + "/Library/Application Support/ClaudeAPISwitch"
-    static let backups = appSupport + "/backups"
-    static let configFile = appSupport + "/config.json"
-    static let logFile = appSupport + "/switch.jsonl"
+    static let appSupportOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_APPSUPPORT_DIR"]
+    static var appSupport: String { appSupportOverride ?? home + "/Library/Application Support/ClaudeAPISwitch" }
+    static var backups: String { appSupport + "/backups" }
+    static var configFile: String { appSupport + "/config.json" }
+    static var logFile: String { appSupport + "/switch.jsonl" }
     static var lockFile: String { claudeDir + "/.ccswitch.lock" }
     static let strataInstances = home + "/.strata/data/native-instances"
     static let lmServerConfig = home + "/.lmstudio/.internal/http-server-config.json"
     static let lmsBin = home + "/.lmstudio/bin/lms"
+    static let consoleBaseOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_CONSOLE_BASE"]
+    static var consoleBase: String { consoleBaseOverride ?? "https://api.anthropic.com" }
+    static let keychainFileOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_KEYCHAIN_FILE"]
+    static let consoleKeychainService = "ClaudeAPISwitch.console"
 }
 
 @discardableResult
@@ -151,6 +160,89 @@ func runProcess(_ launch: String, _ args: [String], timeout: TimeInterval = 15) 
     return res
 }
 
+// MARK: - Keychain (Console API key; never written to settings.json or config.json)
+
+func runProcessStdin(_ launch: String, _ args: [String], input: Data, timeout: TimeInterval = 5) -> ProcResult {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: launch)
+    p.arguments = args
+    let iPipe = Pipe(), oPipe = Pipe(), ePipe = Pipe()
+    p.standardInput = iPipe
+    p.standardOutput = oPipe
+    p.standardError = ePipe
+    var res = ProcResult()
+    let sem = DispatchSemaphore(value: 0)
+    p.terminationHandler = { proc in res.code = proc.terminationStatus; sem.signal() }
+    do { try p.run() } catch { res.err = "\(error)"; return res }
+    DispatchQueue.global().async {
+        try? iPipe.fileHandleForWriting.write(contentsOf: input)
+        try? iPipe.fileHandleForWriting.close()
+    }
+    if sem.wait(timeout: .now() + timeout) == .timedOut {
+        p.terminationHandler = nil
+        p.interrupt(); p.terminate()
+        res.err = "timeout"
+        return res
+    }
+    res.out = String(data: oPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    res.err = String(data: ePipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    return res
+}
+
+func readConsoleKey() -> String? {
+    if let f = Paths.keychainFileOverride {
+        guard let d = FileManager.default.contents(atPath: f),
+              let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !s.isEmpty else { return nil }
+        return s
+    }
+    let user = NSUserName()
+    var r = runProcess("/usr/bin/security",
+        ["find-generic-password", "-a", user, "-s", Paths.consoleKeychainService, "-w"], timeout: 5)
+    if r.code != 0 {
+        r = runProcess("/usr/bin/security",
+            ["find-generic-password", "-s", Paths.consoleKeychainService, "-w"], timeout: 5)
+    }
+    guard r.code == 0 else { return nil }
+    let s = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    return s.isEmpty ? nil : s
+}
+
+/// Pipe add-generic-password through `security -i` stdin so the key never appears in `ps` argv.
+func writeConsoleKey(_ rawKey: String) -> Bool {
+    let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty else { return false }
+    if let f = Paths.keychainFileOverride {
+        let dir = (f as NSString).deletingLastPathComponent
+        ensureDir(dir)
+        guard let d = (key + "\n").data(using: .utf8) else { return false }
+        try? d.write(to: URL(fileURLWithPath: f), options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f)
+        return FileManager.default.fileExists(atPath: f)
+    }
+    func esc(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    }
+    let cmd = "add-generic-password -U -a \"\(esc(NSUserName()))\" -s \"\(esc(Paths.consoleKeychainService))\" -w \"\(esc(key))\"\n"
+    guard let input = cmd.data(using: .utf8) else { return false }
+    let r = runProcessStdin("/usr/bin/security", ["-i"], input: input, timeout: 5)
+    return r.code == 0
+}
+
+@discardableResult
+func deleteConsoleKey() -> Bool {
+    if let f = Paths.keychainFileOverride {
+        try? FileManager.default.removeItem(atPath: f)
+        return !FileManager.default.fileExists(atPath: f)
+    }
+    let r = runProcess("/usr/bin/security",
+        ["delete-generic-password", "-a", NSUserName(), "-s", Paths.consoleKeychainService], timeout: 5)
+    if r.code == 0 { return true }
+    let r2 = runProcess("/usr/bin/security",
+        ["delete-generic-password", "-s", Paths.consoleKeychainService], timeout: 5)
+    return r2.code == 0
+}
+
 // MARK: - shell helper with stdin (for chaining the user's own status line)
 
 func runShell(_ cmd: String, input: Data, timeout: TimeInterval = 3) -> ProcResult {
@@ -229,7 +321,23 @@ let STRINGS: [String: (String, String)] = [
     "app.name": ("Claude API Switch", "Claude API 스위치"),
     "menu.current": ("Current", "현재"),
     "menu.switch": ("Switch", "전환"),
-    "menu.official": ("Official Claude API", "공식 Claude API"),
+    "menu.official": ("Official Claude API", "공식 Claude API (구독)"),
+    "menu.console": ("Console API Credit", "콘솔 API 크레딧"),
+    "menu.console.full": ("Full session (Paid credit · claude -p)", "전체 세션 사용 (유료 잔액 · claude -p)"),
+    "menu.hybrid": ("Hybrid (OAuth + Console MCP)", "하이브리드 (구독 + 콘솔 MCP)"),
+    "menu.console.models.full": ("Model (Full / cc-ask)", "모델 · 전체 / cc-ask"),
+    "menu.console.models.hybrid": ("Model (Hybrid MCP)", "모델 · 하이브리드 MCP"),
+    "menu.console.askcopy": ("Copy single-shot session ask (cc-ask)", "특정 세션 단발 질문 복사 (cc-ask)"),
+    "menu.console.ask.oneshot": ("Standalone one-shot: cc-ask \"…\"", "독립 단발 질문: cc-ask \"…\""),
+    "menu.console.ask.list": ("List session IDs: cc-ask -l", "세션 ID 목록 조회: cc-ask -l"),
+    "menu.console.ask.tui": ("For open TUI (! cc-ask -s …)", "열린 대화창 내부용 (! cc-ask -s …)"),
+    "menu.install.cli": ("Install CLI shortcuts (cc-ask)", "CLI 단축 명령 설치 (cc-ask)"),
+    "menu.console.set": ("Set API key…", "API 키 설정…"),
+    "menu.console.clear": ("Remove API key", "API 키 삭제"),
+    "menu.local.group": ("Local Engines", "로컬 추론 엔진"),
+    "menu.tools.group": ("Tools & History", "도구 · 기록"),
+    "menu.custom.switch": ("Switch to", "전환:"),
+    "menu.model.default": ("Default (auto tier)", "기본값 (자동 티어)"),
     "menu.lmstudio": ("LM Studio (Bionic)", "LM Studio (Bionic)"),
     "menu.strata": ("Strata", "Strata"),
     "menu.custom": ("Custom endpoint", "커스텀 엔드포인트"),
@@ -249,6 +357,7 @@ let STRINGS: [String: (String, String)] = [
     "menu.quit": ("Quit", "종료"),
     "state.serving": ("serving", "응답 중"),
     "state.down": ("stopped", "꺼짐"),
+    "state.nokey": ("no key", "키 없음"),
     "state.unknown": ("unknown", "확인 필요"),
     "state.newsession": ("Applies to NEW claude sessions", "새로 시작하는 세션부터 적용됩니다"),
     "note.strata.down": ("Strata is not serving. Start the app and load a model.",
@@ -256,6 +365,10 @@ let STRINGS: [String: (String, String)] = [
     "note.lm.startfail": ("Could not start LM Studio server.", "LM Studio 서버를 시작하지 못했습니다."),
     "note.custom.down": ("Custom endpoint does not answer GET /v1/models.",
                          "커스텀 엔드포인트가 GET /v1/models 에 응답하지 않습니다."),
+    "note.console.down": ("Console API key failed GET /v1/models check.",
+                          "콘솔 API 키가 GET /v1/models 확인에 실패했습니다."),
+    "note.console.nokey": ("No Console API key stored in Keychain.",
+                           "키체인에 저장된 콘솔 API 키가 없습니다."),
     "menu.context": ("Context / compaction", "컨텍스트 · 컴팩션"),
     "menu.ctx.statusline": ("Resident token warning in session", "세션 내 상주 토큰 경고"),
     "menu.ctx.watch": ("Token load in menu bar", "메뉴바에 토큰 부하 표시"),
@@ -286,17 +399,24 @@ let STRINGS: [String: (String, String)] = [
     "ui.autostart.bundleOnly": ("supported only from a .app bundle", ".app 번들에서만 지원"),
     "dialog.base": ("Endpoint base URL (no /v1 suffix):", "엔드포인트 주소 (/v1 접미사 없이):"),
     "dialog.token": ("API key, optional:", "API 키 (선택):"),
+    "dialog.console.info": ("API key (sk-ant-…) — saved in macOS Keychain only:",
+                            "콘솔 API 키 (sk-ant-…) — macOS 키체인에만 안전하게 저장됩니다:"),
+    "dialog.console.key": ("Console API key (sk-ant-…):", "콘솔 API 키 (sk-ant-…):"),
     "dialog.model": ("Model id, optional:", "모델 id (선택):"),
     "cli.usage": ("""
     claude-switch: Claude Code API switch (menu bar app, CLI mode)
 
       status [--json]                  current backend + detection
       list                             supported backends
-      switch <kind> [--model id]       global switch (official|lmstudio|strata|custom)
+      switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
+      console set [--key K|--stdin] [--model id]
+                                       store Console API key in macOS Keychain
+      console show | console clear     print status / remove Console API key
+      keychain-key                     (claude apiKeyHelper: print Keychain key)
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        declare one Anthropic-compatible endpoint
       custom show | custom clear       print / remove the declared endpoint
-      models <kind>                    detected models (n_ctx included)
+      models <kind>                    detected models (n_ctx / max_input_tokens)
       check <kind>                     POST /v1/messages round trip
       profile <kind> [--model id]      write a session profile + print its command
       policy [kind] [flags] [--json]   auto-compact window / resident budget
@@ -310,11 +430,15 @@ let STRINGS: [String: (String, String)] = [
 
       status [--json]                  현재 백엔드 + 감지 결과
       list                             지원 백엔드
-      switch <kind> [--model id]       전역 전환 (official|lmstudio|strata|custom)
+      switch <kind> [--model id|auto]  전역 전환 (official|console|hybrid|lmstudio|strata|custom)
+      console set [--key K|--stdin] [--model id]
+                                       콘솔 API 키를 macOS 키체인에 저장
+      console show | console clear     콘솔 API 키 상태 출력 / 삭제
+      keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        Anthropic 호환 엔드포인트 하나 선언
       custom show | custom clear       선언된 엔드포인트 출력 / 삭제
-      models <kind>                    감지된 모델 목록 (n_ctx 포함)
+      models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
       check <kind>                     POST /v1/messages 왕복 확인
       profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
       policy [kind] [flags] [--json]   auto-compact 창/상주 예산

@@ -28,8 +28,11 @@ func gatherStatus() -> StatusInfo {
     let cus = discoverCustom(cfg: cfg)
     st.backends = [official, lm, str, cus]
 
+    let conOverrideBase = Paths.consoleBaseOverride.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
     if let base = env[ENV_BASE] {
-        if let sb = str.base, base == sb {
+        if let cb = conOverrideBase, base == cb, ed.currentHasManagedApiKeyHelper() {
+            st.currentKind = .console
+        } else if let sb = str.base, base == sb {
             st.currentKind = .strata
         } else if let lb = lm.base, base == lb {
             st.currentKind = .lmstudio
@@ -38,6 +41,10 @@ func gatherStatus() -> StatusInfo {
         } else {
             st.currentKind = .custom
         }
+    } else if ed.currentHasManagedApiKeyHelper() || (env[ENV_APIKEY]?.isEmpty == false) {
+        st.currentKind = .console
+    } else if ed.currentHasManagedMcpServer() {
+        st.currentKind = .hybrid
     } else {
         st.currentKind = .official
     }
@@ -64,6 +71,8 @@ func envSet(base: String, token: String?, model: String?) -> [String: String] {
 func backendFor(_ kind: BackendKind) -> Backend? {
     let cfg = Store.load()
     switch kind {
+    case .console:  return discoverConsole(cfg: cfg)
+    case .hybrid:   return discoverHybrid(cfg: cfg)
     case .lmstudio: return discoverLMStudio(cfg: cfg)
     case .strata:   return discoverStrata()
     case .custom:   return discoverCustom(cfg: cfg)
@@ -73,10 +82,27 @@ func backendFor(_ kind: BackendKind) -> Backend? {
 
 // MARK: - context policy
 
-/// Executable to call back into for the profile status line.
+/// Executable to call back into for the profile status line and apiKeyHelper.
 func selfExe() -> String {
     if let p = Bundle.main.executablePath, FileManager.default.isExecutableFile(atPath: p) { return p }
-    return CommandLine.arguments.first ?? "claude-switch"
+    let arg0 = CommandLine.arguments.first ?? "claude-switch"
+    if arg0.hasPrefix("/") { return arg0 }
+    let full = (FileManager.default.currentDirectoryPath as NSString).appendingPathComponent(arg0)
+    if FileManager.default.isExecutableFile(atPath: full) {
+        return URL(fileURLWithPath: full).standardized.path
+    }
+    return arg0
+}
+
+func managedApiKeyHelperCommand() -> String {
+    return "\"\(selfExe())\" \(MANAGED_KEY_HELPER_ARG)"
+}
+
+func mcpExtraEnv() -> [String: String] {
+    var e: [String: String] = [:]
+    if let cb = Paths.consoleBaseOverride, !cb.isEmpty { e["CLAUDE_SWITCH_CONSOLE_BASE"] = cb }
+    if let kf = Paths.keychainFileOverride, !kf.isEmpty { e["CLAUDE_SWITCH_KEYCHAIN_FILE"] = kf }
+    return e
 }
 
 /// Real context window of a model as the backend reports it (/v1/models meta.n_ctx).
@@ -117,7 +143,7 @@ func userStatusLineCommand() -> String? {
 func policyFor(_ kind: BackendKind, model: String? = nil) -> ContextPolicy {
     let cfg = Store.load()
     let ov = cfg.policyFor?[kind.rawValue] ?? BackendPolicy()
-    guard kind != .official else {
+    guard kind != .official && kind != .console && kind != .hybrid else {
         return derivePolicy(kind: kind, model: model, modelWindow: nil, residency: nil, ov: ov)
     }
     let b = backendFor(kind) ?? Backend(kind: kind, title: "?")
@@ -139,7 +165,9 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
     switch kind {
     case .official:
         do {
-            let b = try ed.apply(set: [:], remove: MANAGED_KEYS, tag: "to-official")
+            let b = try ed.apply(set: [:], remove: MANAGED_KEYS,
+                                 clearManagedApiKeyHelper: true, tag: "to-official")
+            try ed.setManagedMcpServer(enabled: false, command: selfExe())
             logEvent("switch.ok", ["to": "official", "backup": b ?? ""])
             return SwitchResult(ok: true,
                 message: T("switch.ok") + " → " + T("menu.official"), backup: b)
@@ -148,6 +176,53 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
             return SwitchResult(ok: false, message: e.message)
         } catch {
             logEvent("switch.fail", ["to": "official", "error": "\(error)"])
+            return SwitchResult(ok: false, message: "\(error)")
+        }
+
+    case .console:
+        let b = discoverConsole(cfg: cfg, forceRefresh: true)
+        guard b.present else {
+            let msg = T("note.console.nokey")
+            logEvent("switch.fail", ["to": "console", "error": msg])
+            return SwitchResult(ok: false, message: msg)
+        }
+        guard b.serving else {
+            let msg = T("note.console.down")
+            logEvent("switch.fail", ["to": "console", "error": msg])
+            return SwitchResult(ok: false, message: msg)
+        }
+        let sel: String?
+        if let m = model {
+            if m == "auto" || m == "default" || m.isEmpty {
+                Store.setModel(kind: "console", model: nil)
+                sel = nil
+            } else {
+                Store.setModel(kind: "console", model: m)
+                sel = m
+            }
+        } else {
+            sel = cfg.modelFor?["console"]
+        }
+        var set: [String: String] = [:]
+        if let m = sel, !m.isEmpty { set[ENV_MODEL] = m }
+        if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
+            set[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
+        }
+        let rem = MANAGED_KEYS.filter { set[$0] == nil }
+        do {
+            let bk = try ed.apply(set: set, remove: rem,
+                                  setApiKeyHelper: managedApiKeyHelperCommand(),
+                                  tag: "to-console")
+            try ed.setManagedMcpServer(enabled: false, command: selfExe())
+            logEvent("switch.ok", ["to": "console", "model": sel ?? "auto",
+                                   "key": b.token ?? "", "backup": bk ?? ""])
+            return SwitchResult(ok: true,
+                message: T("switch.ok") + " → \(b.title) · \(sel ?? "auto")", backup: bk)
+        } catch let e as SettingsFailure {
+            logEvent("switch.fail", ["to": "console", "error": e.message])
+            return SwitchResult(ok: false, message: e.message)
+        } catch {
+            logEvent("switch.fail", ["to": "console", "error": "\(error)"])
             return SwitchResult(ok: false, message: "\(error)")
         }
 
@@ -177,7 +252,9 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
         do {
             var set = envSet(base: base, token: b.token, model: sel)
             for (k, v) in policyEnv(pol) { set[k] = v }
-            let bk = try ed.apply(set: set, remove: [ENV_APIKEY], tag: "to-\(kind.rawValue)")
+            let bk = try ed.apply(set: set, remove: [ENV_APIKEY],
+                                  clearManagedApiKeyHelper: true, tag: "to-\(kind.rawValue)")
+            try? ed.setManagedMcpServer(enabled: false, command: selfExe())
             if let m = sel { Store.setModel(kind: kind.rawValue, model: m) }
             logEvent("switch.ok", ["to": kind.rawValue, "base": base, "model": sel ?? "",
                                    "token": b.token ?? "", "backup": bk ?? ""])
@@ -207,21 +284,55 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
 /// token status line. Returns (path, command, policy).
 func writeProfileFile(kind: BackendKind, model: String?,
                       statusLine: Bool? = nil) -> (path: String, command: String, policy: ContextPolicy)? {
-    guard kind == .lmstudio || kind == .strata || kind == .custom else { return nil }
+    guard kind == .console || kind == .hybrid || kind == .lmstudio || kind == .strata || kind == .custom else { return nil }
     let cfg = Store.load()
     guard let b = backendFor(kind), b.serving, let base = b.base else { return nil }
-    let sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
-    var set = envSet(base: base, token: b.token, model: sel)
-    let pol = policyFor(kind, model: sel)
-    for (k, v) in policyEnv(pol) { set[k] = v }
-
     let ov = cfg.policyFor?[kind.rawValue] ?? BackendPolicy()
     let wantLine = statusLine ?? (ov.statusLine ?? true)
     let cmd: String? = wantLine ? "\"\(selfExe())\" statusline || true" : nil
 
-    var doc: [String: Any] = ["env": set]
-    let st = policySettings(pol, statusLineCommand: cmd)
-    for (k, v) in st { doc[k] = v }
+    let sel: String?
+    var doc: [String: Any]
+    let pol: ContextPolicy
+    var extraFlags = ""
+    if kind == .console {
+        sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["console"])
+        pol = policyFor(.console, model: sel)
+        var set: [String: String] = [:]
+        if let m = sel, !m.isEmpty { set[ENV_MODEL] = m }
+        if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
+            set[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
+        }
+        doc = ["apiKeyHelper": managedApiKeyHelperCommand(), "env": set]
+        if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
+    } else if kind == .hybrid {
+        sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"])
+        pol = policyFor(.hybrid, model: sel)
+        doc = ["env": [String: String]()]
+        if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
+        ensureDir(Paths.profiles)
+        let mcpPath = Paths.profiles + "/hybrid.mcp.json"
+        let mcpDoc: [String: Any] = [
+            "mcpServers": [
+                MCP_SERVER_NAME: [
+                    "type": "stdio",
+                    "command": selfExe(),
+                    "args": [MANAGED_MCP_ARG],
+                    "env": mcpExtraEnv()
+                ] as [String: Any]
+            ]
+        ]
+        guard jsonWrite(mcpPath, mcpDoc, fileMode: 0o600) else { return nil }
+        extraFlags = " --mcp-config \"\(mcpPath)\""
+    } else {
+        sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
+        var set = envSet(base: base, token: b.token, model: sel)
+        pol = policyFor(kind, model: sel)
+        for (k, v) in policyEnv(pol) { set[k] = v }
+        doc = ["env": set]
+        let st = policySettings(pol, statusLineCommand: cmd)
+        for (k, v) in st { doc[k] = v }
+    }
     doc["_ccswitch"] = [
         "kind": kind.rawValue, "model": sel ?? "",
         "compact_window": pol.compactWindow ?? 0,
@@ -242,7 +353,7 @@ func writeProfileFile(kind: BackendKind, model: String?,
                                "model_window": pol.modelWindow ?? 0,
                                "resident_tokens": pol.resident?.budgetTokens ?? 0,
                                "statusline": wantLine])
-    return (path, "claude --settings \"\(path)\"", pol)
+    return (path, "claude --settings \"\(path)\"\(extraFlags)", pol)
 }
 
 // MARK: - health check

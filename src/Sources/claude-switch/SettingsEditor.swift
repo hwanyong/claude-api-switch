@@ -2,8 +2,14 @@ import Foundation
 
 struct SettingsFailure: Error { let message: String }
 
-/// Read-modify-write of ~/.claude/settings.json "env" block.
+/// Read-modify-write of ~/.claude/settings.json "env" block (and managed apiKeyHelper).
 /// Never touches any other key. Backups + atomic replace + verify + rollback.
+let MANAGED_KEY_HELPER_ARG = "keychain-key"
+
+func isManagedApiKeyHelper(_ v: Any?) -> Bool {
+    guard let s = v as? String else { return false }
+    return s.contains(MANAGED_KEY_HELPER_ARG)
+}
 final class SettingsEditor {
     let path: String
 
@@ -46,6 +52,11 @@ final class SettingsEditor {
         return out
     }
 
+    func currentHasManagedApiKeyHelper() -> Bool {
+        guard let doc = try? readDoc() else { return false }
+        return isManagedApiKeyHelper(doc["apiKeyHelper"])
+    }
+
     // MARK: backups
 
     func listBackups() -> [String] {
@@ -74,8 +85,10 @@ final class SettingsEditor {
     /// Apply env changes: set dict entries and remove a key set.
     /// Returns backup path (if any). Throws on any failure; original file untouched in that case.
     @discardableResult
-    func apply(set: [String: String], remove: [String], tag: String,
-               maxRetries: Int = 3) throws -> String? {
+    func apply(set: [String: String], remove: [String],
+               setApiKeyHelper: String? = nil,
+               clearManagedApiKeyHelper: Bool = false,
+               tag: String, maxRetries: Int = 3) throws -> String? {
         try withLock {
             for attempt in 0..<maxRetries {
                 let doc = try readDoc()
@@ -90,6 +103,11 @@ final class SettingsEditor {
                     newDoc.removeValue(forKey: "env")
                 } else {
                     newDoc["env"] = env
+                }
+                if let h = setApiKeyHelper {
+                    newDoc["apiKeyHelper"] = h
+                } else if clearManagedApiKeyHelper && isManagedApiKeyHelper(newDoc["apiKeyHelper"]) {
+                    newDoc.removeValue(forKey: "apiKeyHelper")
                 }
 
                 // Re-check: Claude Code may have written the file between read and write.
@@ -119,6 +137,16 @@ final class SettingsEditor {
                             try? FileManager.default.copyItem(atPath: b, toPath: path) }
                         throw SettingsFailure(message: "verification failed after write (rolled back)")
                     }
+                }
+                if let h = setApiKeyHelper, check["apiKeyHelper"] as? String != h {
+                    if let b = backup { try? FileManager.default.removeItem(atPath: path)
+                        try? FileManager.default.copyItem(atPath: b, toPath: path) }
+                    throw SettingsFailure(message: "verification failed after write (rolled back)")
+                }
+                if clearManagedApiKeyHelper && isManagedApiKeyHelper(check["apiKeyHelper"]) {
+                    if let b = backup { try? FileManager.default.removeItem(atPath: path)
+                        try? FileManager.default.copyItem(atPath: b, toPath: path) }
+                    throw SettingsFailure(message: "verification failed after write (rolled back)")
                 }
                 return backup
             }
