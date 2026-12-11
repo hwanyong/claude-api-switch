@@ -126,7 +126,6 @@ func statuslineMain() -> Int32 {
     let cw = obj["context_window"] as? [String: Any]
     let used = (cw?["total_input_tokens"] as? Int) ?? 0
     let window = (cw?["context_window_size"] as? Int)
-    let costUsd = (obj["cost"] as? [String: Any])?["total_cost_usd"] as? Double
     let model = ((obj["model"] as? [String: Any])?["display_name"] as? String) ?? ""
     let dir = ((obj["workspace"] as? [String: Any])?["current_dir"] as? String) ?? ""
     let sid = (obj["session_id"] as? String) ?? ""
@@ -141,6 +140,8 @@ func statuslineMain() -> Int32 {
         else if base.contains("127.0.0.1:1234") { kind = .lmstudio }
         else { kind = .custom }
     }
+    // A loopback endpoint bills nothing, so Claude Code's list-price estimate is neither shown nor recorded.
+    let costUsd = isLoopbackBase(base) ? nil : (obj["cost"] as? [String: Any])?["total_cost_usd"] as? Double
 
     var budget: Int?
     if isLocalKind(kind, base: base) {
