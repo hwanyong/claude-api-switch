@@ -123,8 +123,10 @@ final class SettingsEditor {
                 var restoredHelper: String? = nil
                 let currentHelper = newDoc["apiKeyHelper"]
                 if let h = setApiKeyHelper {
-                    if let user = currentHelper as? String, !isManagedApiKeyHelper(user), savedHelper == nil {
-                        savedHelper = user
+                    // Console chosen again (current is managed): keep what is saved.
+                    // Otherwise the current value is the user's latest, string or absent.
+                    if !isManagedApiKeyHelper(currentHelper) {
+                        savedHelper = currentHelper as? String
                     }
                     newDoc["apiKeyHelper"] = h
                 } else if clearManagedApiKeyHelper {
