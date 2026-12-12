@@ -116,10 +116,27 @@ final class SettingsEditor {
                 } else {
                     newDoc["env"] = env
                 }
+                // The user's own apiKeyHelper is kept in Store while console owns the key, and
+                // put back when console is left. `savedHelper` is what Store holds after this write.
+                let priorSaved = Store.savedApiKeyHelper()
+                var savedHelper = priorSaved
+                var restoredHelper: String? = nil
+                let currentHelper = newDoc["apiKeyHelper"]
                 if let h = setApiKeyHelper {
+                    if let user = currentHelper as? String, !isManagedApiKeyHelper(user), savedHelper == nil {
+                        savedHelper = user
+                    }
                     newDoc["apiKeyHelper"] = h
-                } else if clearManagedApiKeyHelper && isManagedApiKeyHelper(newDoc["apiKeyHelper"]) {
-                    newDoc.removeValue(forKey: "apiKeyHelper")
+                } else if clearManagedApiKeyHelper {
+                    if isManagedApiKeyHelper(currentHelper) {
+                        if let saved = savedHelper {
+                            newDoc["apiKeyHelper"] = saved
+                            restoredHelper = saved
+                        } else {
+                            newDoc.removeValue(forKey: "apiKeyHelper")
+                        }
+                    }
+                    savedHelper = nil
                 }
 
                 // Re-check: Claude Code may have written the file between read and write.
@@ -129,37 +146,52 @@ final class SettingsEditor {
                 }
 
                 let backup = backupCurrent(tag: tag)
+                // Store the user's value before settings.json loses it (the clear case is stored after the verified write).
+                if savedHelper != nil, savedHelper != priorSaved {
+                    Store.setSavedApiKeyHelper(savedHelper)
+                    if Store.savedApiKeyHelper() != savedHelper {
+                        Store.setSavedApiKeyHelper(priorSaved)
+                        throw SettingsFailure(message: "cannot save the existing apiKeyHelper (settings untouched)")
+                    }
+                }
                 if !jsonWrite(path, newDoc) {
+                    Store.setSavedApiKeyHelper(priorSaved)
                     throw SettingsFailure(message: "atomic write failed")
                 }
 
                 // Verify read-back.
+                let rollback = {
+                    if let b = backup { try? FileManager.default.removeItem(atPath: self.path)
+                        try? FileManager.default.copyItem(atPath: b, toPath: self.path) }
+                    Store.setSavedApiKeyHelper(priorSaved)
+                }
                 let check = try readDoc()
                 let envCheck = (check["env"] as? [String: Any]) ?? [:]
                 for (k, v) in set {
                     if envCheck[k] as? String != v {
-                        if let b = backup { try? FileManager.default.removeItem(atPath: path)
-                            try? FileManager.default.copyItem(atPath: b, toPath: path) }
+                        rollback()
                         throw SettingsFailure(message: "verification failed after write (rolled back)")
                     }
                 }
                 for k in remove {
                     if envCheck[k] != nil {
-                        if let b = backup { try? FileManager.default.removeItem(atPath: path)
-                            try? FileManager.default.copyItem(atPath: b, toPath: path) }
+                        rollback()
                         throw SettingsFailure(message: "verification failed after write (rolled back)")
                     }
                 }
                 if let h = setApiKeyHelper, check["apiKeyHelper"] as? String != h {
-                    if let b = backup { try? FileManager.default.removeItem(atPath: path)
-                        try? FileManager.default.copyItem(atPath: b, toPath: path) }
+                    rollback()
                     throw SettingsFailure(message: "verification failed after write (rolled back)")
                 }
                 if clearManagedApiKeyHelper && isManagedApiKeyHelper(check["apiKeyHelper"]) {
-                    if let b = backup { try? FileManager.default.removeItem(atPath: path)
-                        try? FileManager.default.copyItem(atPath: b, toPath: path) }
+                    rollback()
                     throw SettingsFailure(message: "verification failed after write (rolled back)")
                 }
+                if let r = restoredHelper, check["apiKeyHelper"] as? String != r {
+                    rollback()
+                    throw SettingsFailure(message: "verification failed after write (rolled back)")
+                }
+                if savedHelper != priorSaved { Store.setSavedApiKeyHelper(savedHelper) }
                 return backup
             }
             throw SettingsFailure(message: "settings.json kept changing during write; aborted")

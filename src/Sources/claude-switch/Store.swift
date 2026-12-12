@@ -28,6 +28,7 @@ struct StoreConfig: Codable {
     var language: String?             // "ko" | "en" | nil(auto)
     var policyFor: [String: BackendPolicy]?   // backend kind -> context policy
     var custom: CustomEndpoint?               // the one declared endpoint
+    var savedApiKeyHelper: String?            // user's own apiKeyHelper, held while console owns the key
 }
 
 enum Store {
@@ -43,6 +44,16 @@ enum Store {
         ensureDir(Paths.appSupport)
         guard let data = try? JSONEncoder().encode(cfg) else { return }
         try? data.write(to: URL(fileURLWithPath: Paths.configFile), options: .atomic)
+    }
+
+    static func savedApiKeyHelper() -> String? {
+        return load().savedApiKeyHelper
+    }
+
+    static func setSavedApiKeyHelper(_ value: String?) {
+        var cfg = load()
+        cfg.savedApiKeyHelper = value
+        save(cfg)
     }
 
     static func policy(_ kind: BackendKind) -> BackendPolicy {
