@@ -81,6 +81,9 @@ enum Paths {
     static var omlxHome: String { omlxHomeOverride ?? home + "/.omlx" }
     static var omlxSettings: String { omlxHome + "/settings.json" }
     static let omlxApp = "/Applications/oMLX.app"
+    // Codex reads CODEX_HOME (default ~/.codex); claude-switch writes its profiles where Codex looks.
+    static let codexHomeOverride = ProcessInfo.processInfo.environment["CODEX_HOME"]
+    static var codexHome: String { codexHomeOverride ?? home + "/.codex" }
     static let consoleBaseOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_CONSOLE_BASE"]
     static var consoleBase: String { consoleBaseOverride ?? "https://api.anthropic.com" }
     static let keychainFileOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_KEYCHAIN_FILE"]
@@ -105,11 +108,9 @@ func jsonRead(_ path: String) -> Any? {
 /// The mode goes on the tmp file because rename carries it over: a file that holds
 /// an API key is never briefly readable by the rest of the account.
 @discardableResult
-func jsonWrite(_ path: String, _ obj: Any, fileMode: Int = 0o644) -> Bool {
+func atomicWrite(_ path: String, _ data: Data, fileMode: Int = 0o644) -> Bool {
     let dir = (path as NSString).deletingLastPathComponent
     ensureDir(dir)
-    let opts: JSONSerialization.WritingOptions = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
-    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: opts) else { return false }
     let tmp = path + ".ccswitch.tmp"
     do {
         try data.write(to: URL(fileURLWithPath: tmp))
@@ -125,6 +126,13 @@ func jsonWrite(_ path: String, _ obj: Any, fileMode: Int = 0o644) -> Bool {
         try? FileManager.default.removeItem(atPath: tmp)
         return false
     }
+}
+
+@discardableResult
+func jsonWrite(_ path: String, _ obj: Any, fileMode: Int = 0o644) -> Bool {
+    let opts: JSONSerialization.WritingOptions = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
+    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: opts) else { return false }
+    return atomicWrite(path, data, fileMode: fileMode)
 }
 
 func fileMTime(_ path: String) -> Date? {
@@ -471,6 +479,8 @@ let STRINGS: [String: (String, String)] = [
       profile <kind> [--model id]      write a session profile + print its command
       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
                                        tiers from oMLX settings.json; flags apply to this profile only
+      profile omlx --tool codex [--model id]
+                                       write $CODEX_HOME/ccswitch-omlx.config.toml for `codex -p ccswitch-omlx`
       policy [kind] [flags] [--json]   auto-compact window / resident budget
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     per-session context token load
@@ -500,6 +510,8 @@ let STRINGS: [String: (String, String)] = [
       profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
                                        티어는 oMLX settings.json 에서 읽음, 플래그는 이 프로파일에만 적용
+      profile omlx --tool codex [--model id]
+                                       `codex -p ccswitch-omlx` 용 $CODEX_HOME/ccswitch-omlx.config.toml 생성
       policy [kind] [flags] [--json]   auto-compact 창/상주 예산
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하

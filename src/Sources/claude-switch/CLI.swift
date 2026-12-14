@@ -237,7 +237,23 @@ func cliMain(_ args: [String]) -> Int32 {
     case "profile":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
             print("usage: profile console|hybrid|lmstudio|strata|custom|omlx [--model id] [--statusline|--no-statusline]\n"
-                  + "       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]"); return 2
+                  + "       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]\n"
+                  + "       profile omlx --tool codex [--model id]"); return 2
+        }
+        switch opt("--tool") ?? "claude" {
+        case "claude": break
+        case "codex":
+            do {
+                let p = try writeCodexProfile(kind: kind, model: opt("--model"))
+                print(p.path)
+                print(p.interactiveArgv.joined(separator: " "))
+                print("  model \(p.model)")
+                return 0
+            } catch let e {
+                print(e.message); return 1
+            }
+        default:
+            print("bad --tool: \(opt("--tool") ?? "") (claude|codex)"); return 2
         }
         let line: Bool? = args.contains("--no-statusline") ? false : (args.contains("--statusline") ? true : nil)
         // oMLX tiers are checked before anything is written: an unknown model stops here.

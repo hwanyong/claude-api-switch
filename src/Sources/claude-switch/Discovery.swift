@@ -112,6 +112,8 @@ struct OMLXSettings {
     var opusModel: String?
     var sonnetModel: String?
     var haikuModel: String?
+    /// `integrations.codex_model`: the model oMLX's own Codex launcher uses.
+    var codexModel: String?
 
     var tierModels: [String] {
         [opusModel, sonnetModel, haikuModel].compactMap { $0 }.filter { !$0.isEmpty }
@@ -138,6 +140,7 @@ func readOMLXSettings() -> OMLXSettings? {
     let tls = obj["tls"] as? [String: Any] ?? [:]
     let auth = obj["auth"] as? [String: Any] ?? [:]
     let cc = obj["claude_code"] as? [String: Any] ?? [:]
+    let integrations = obj["integrations"] as? [String: Any] ?? [:]
     return OMLXSettings(
         base: omlxConnectBase(host: server["host"] as? String,
                               port: server["port"] as? Int ?? 8000,
@@ -146,7 +149,17 @@ func readOMLXSettings() -> OMLXSettings? {
         mode: cc["mode"] as? String,
         opusModel: cc["opus_model"] as? String,
         sonnetModel: cc["sonnet_model"] as? String,
-        haikuModel: cc["haiku_model"] as? String)
+        haikuModel: cc["haiku_model"] as? String,
+        codexModel: integrations["codex_model"] as? String)
+}
+
+/// `default_model` of GET /health (needs no key): the model oMLX serves when a request names none.
+func fetchOMLXDefaultModel(base: String) -> String? {
+    let r = httpRequest(base + "/health", timeout: 2)
+    guard r.status == 200,
+          let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any],
+          let m = obj["default_model"] as? String, !m.isEmpty else { return nil }
+    return m
 }
 
 /// `serving` needs both GET /health (no key) and GET /v1/models/status with the key.
