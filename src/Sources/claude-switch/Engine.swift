@@ -11,7 +11,6 @@ struct SwitchResult {
 func gatherStatus() -> StatusInfo {
     let cfg = Store.load()
     let ed = SettingsEditor()
-    let env = ed.currentEnv()
 
     var st = StatusInfo()
     let lm = discoverLMStudio(cfg: cfg)
@@ -31,16 +30,24 @@ func gatherStatus() -> StatusInfo {
     let hyb = discoverHybrid(cfg: cfg, consoleBackend: con)
     st.backends = [official, con, hyb, lm, str, omx, cus]
 
-    st.currentKind = backendKind(env: env, managedApiKeyHelper: ed.currentHasManagedApiKeyHelper(),
-                                 managedMcpServer: ed.currentHasManagedMcpServer(),
-                                 discovered: [omx, str, lm])
-    if st.currentKind == .hybrid {
-        st.currentModel = cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]
-    } else {
-        st.currentModel = env[ENV_MODEL]
-    }
-    st.currentBase = env[ENV_BASE]
+    let g = globalSelection(cfg: cfg, editor: ed, discovered: [omx, str, lm])
+    st.currentKind = g.kind
+    st.currentModel = g.model
+    st.currentBase = g.base
     return st
+}
+
+/// The backend, model and base URL that ~/.claude/settings.json selects for every session.
+/// `gatherStatus` and `local status` both call it; `discovered` are the backends the caller
+/// already discovered (`backendKind`). Reads local files only: no request is sent.
+func globalSelection(cfg: StoreConfig, editor ed: SettingsEditor,
+                     discovered: [Backend]) -> (kind: BackendKind, model: String?, base: String?) {
+    let env = ed.currentEnv()
+    let kind = backendKind(env: env, managedApiKeyHelper: ed.currentHasManagedApiKeyHelper(),
+                           managedMcpServer: ed.currentHasManagedMcpServer(),
+                           discovered: discovered)
+    let model = kind == .hybrid ? (cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]) : env[ENV_MODEL]
+    return (kind, model, env[ENV_BASE])
 }
 
 /// The kind named by Claude Code settings: `env` is an env block (the `env` of settings.json
@@ -144,6 +151,26 @@ func backendFor(_ kind: BackendKind) -> Backend? {
     }
 }
 
+/// One discovery of a backend and, for oMLX, one read of its settings.json. A command passes
+/// this value to every function it calls, so one run sends each discovery request once.
+struct SessionBackend {
+    let backend: Backend
+    let omlxSettings: OMLXSettings?
+
+    /// The key a request to this backend sends: oMLX's `auth.api_key`, else the discovered token.
+    var requestKey: String? {
+        backend.kind == .omlx ? omlxSettings?.key : backend.token
+    }
+}
+
+func discoverForSession(_ kind: BackendKind) -> SessionBackend {
+    guard kind == .omlx else {
+        return SessionBackend(backend: backendFor(kind) ?? Backend(kind: kind, title: "?"), omlxSettings: nil)
+    }
+    let s = readOMLXSettings()
+    return SessionBackend(backend: discoverOMLX(s), omlxSettings: s)
+}
+
 // MARK: - context policy
 
 /// Executable to call back into for the profile status line and apiKeyHelper.
@@ -227,15 +254,18 @@ func userStatusLineCommand() -> String? {
 
 /// The policy that a session on this backend should run under. `omlx` carries the
 /// session's tier models; without it the tiers of oMLX's settings.json are used.
-func policyFor(_ kind: BackendKind, model: String? = nil, omlx: OMLXSessionModels? = nil) -> ContextPolicy {
+/// `source`: the caller's discovery; without it the backend is discovered here.
+func policyFor(_ kind: BackendKind, model: String? = nil, omlx: OMLXSessionModels? = nil,
+               source: SessionBackend? = nil) -> ContextPolicy {
     let cfg = Store.load()
     let ov = cfg.policyFor?[kind.rawValue] ?? BackendPolicy()
     guard kind != .official && kind != .console && kind != .hybrid else {
         return derivePolicy(kind: kind, model: model, modelWindow: nil, residency: nil, ov: ov)
     }
-    let b = backendFor(kind) ?? Backend(kind: kind, title: "?")
+    let src = source ?? discoverForSession(kind)
+    let b = src.backend
     if kind == .omlx {
-        return omlxPolicy(b, model: model, omlx: omlx, ov: ov)
+        return omlxPolicy(b, settings: src.omlxSettings, model: model, omlx: omlx, ov: ov)
     }
     let sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
     let res = (kind == .strata) ? Watch.residency() : nil
@@ -247,14 +277,14 @@ func policyFor(_ kind: BackendKind, model: String? = nil, omlx: OMLXSessionModel
 
 /// oMLX's tiers are not stored in `Store` (decision Q1), so the model and the tiers come
 /// from `omlx` or from oMLX's settings.json, never from `cfg.modelFor`.
-private func omlxPolicy(_ b: Backend, model: String?, omlx: OMLXSessionModels?,
+private func omlxPolicy(_ b: Backend, settings s: OMLXSettings?, model: String?, omlx: OMLXSessionModels?,
                         ov: BackendPolicy) -> ContextPolicy {
-    let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model, overrides: [:], backend: b))
+    let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model, overrides: [:],
+                                                        backend: b, settings: s))
     let sel = models?.main ?? model ?? b.model
-    let tierIds = models.map { [$0.tiers.opus, $0.tiers.sonnet, $0.tiers.haiku] }
-        ?? (readOMLXSettings()?.tierModels ?? [])
+    let tierIds = models.map { [$0.tiers.opus, $0.tiers.sonnet, $0.tiers.haiku] } ?? (s?.tierModels ?? [])
     let window = modelWindow(b, sel, tierModels: tierIds)
-    let res = b.base.map { omlxResidency(base: $0, maxContext: window) }
+    let res = b.base.map { omlxResidency(base: $0, maxContext: window, key: s?.key) }
     let uc = userCompact(model: sel)
     var p = derivePolicy(kind: .omlx, model: sel, modelWindow: window, residency: res, ov: ov,
                          base: b.base, userWindow: uc.window, autoCompactEnabled: uc.enabled)
@@ -436,7 +466,8 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
 /// the helper. The tiers are read from oMLX's settings.json and not stored (decision Q1).
 /// oMLX is not started: a stopped server refuses the switch and leaves the file as it was.
 private func switchToOMLX(model: String?, editor ed: SettingsEditor) -> SwitchResult {
-    let b = discoverOMLX()
+    let src = discoverForSession(.omlx)
+    let b = src.backend
     guard b.serving, let base = b.base else {
         let msg = b.notes.last ?? T("note.omlx.down")
         logEvent("switch.fail", ["to": "omlx", "error": msg])
@@ -446,7 +477,8 @@ private func switchToOMLX(model: String?, editor ed: SettingsEditor) -> SwitchRe
     do {
         // "auto" and "default" mean the opus tier, as for the other kinds' stored model.
         let explicit = (model == "auto" || model == "default" || model?.isEmpty == true) ? nil : model
-        models = try resolveOMLXSessionModels(tier: .opus, model: explicit, overrides: [:], backend: b)
+        models = try resolveOMLXSessionModels(tier: .opus, model: explicit, overrides: [:], backend: b,
+                                              settings: src.omlxSettings)
     } catch let e as OMLXModelFailure {
         logEvent("switch.fail", ["to": "omlx", "error": e.message])
         return SwitchResult(ok: false, message: e.message)
@@ -454,7 +486,7 @@ private func switchToOMLX(model: String?, editor ed: SettingsEditor) -> SwitchRe
         logEvent("switch.fail", ["to": "omlx", "error": "\(error)"])
         return SwitchResult(ok: false, message: "\(error)")
     }
-    let pol = policyFor(.omlx, omlx: models)
+    let pol = policyFor(.omlx, omlx: models, source: src)
     var set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
     for (k, v) in policyEnv(pol) { set[k] = v }
     let rem = MANAGED_KEYS.filter { set[$0] == nil }
@@ -498,12 +530,16 @@ private let OMLX_PROFILE_ENV: [String: String] = [
 /// token status line. Returns (path, command, policy).
 /// `omlx` carries the tier models resolved by the caller; without it the tiers of oMLX's
 /// settings.json are used, and an unknown tier model stops the write.
+/// `source`: the caller's discovery; without it the backend is discovered here.
 func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil,
-                      omlx: OMLXSessionModels? = nil) -> (path: String, command: String, policy: ContextPolicy)? {
+                      omlx: OMLXSessionModels? = nil,
+                      source: SessionBackend? = nil) -> (path: String, command: String, policy: ContextPolicy)? {
     guard kind == .console || kind == .hybrid || kind == .lmstudio || kind == .strata || kind == .custom
             || kind == .omlx else { return nil }
     let cfg = Store.load()
-    guard let b = backendFor(kind), b.serving, let base = b.base else { return nil }
+    let src = source ?? discoverForSession(kind)
+    let b = src.backend
+    guard b.serving, let base = b.base else { return nil }
     let ov = cfg.policyFor?[kind.rawValue] ?? BackendPolicy()
     let wantLine = statusLine ?? (ov.statusLine ?? true)
     let cmd: String? = wantLine ? "\"\(selfExe())\" statusline || true" : nil
@@ -545,11 +581,12 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         guard jsonWrite(mcpPath, mcpDoc, fileMode: 0o600) else { return nil }
         extraFlags = " --mcp-config \"\(mcpPath)\""
     } else if kind == .omlx {
-        guard let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model,
-                                                                  overrides: [:], backend: b)) else { return nil }
+        guard let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model, overrides: [:],
+                                                                  backend: b, settings: src.omlxSettings))
+        else { return nil }
         sel = models.main
         tiers = models.tiers
-        pol = policyFor(.omlx, omlx: models)
+        pol = policyFor(.omlx, omlx: models, source: src)
         // ANTHROPIC_AUTH_TOKEN stays "" (sessionProfileEnv): the key is read at each request
         // by `backend-key omlx`.
         set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
@@ -562,7 +599,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
     } else {
         sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
         set = envSet(base: base, token: b.token, model: sel)
-        pol = policyFor(kind, model: sel)
+        pol = policyFor(kind, model: sel, source: src)
         for (k, v) in policyEnv(pol) { set[k] = v }
         doc = [:]
         let st = policySettings(pol, statusLineCommand: cmd)
@@ -597,10 +634,121 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
     return (path, "claude --settings \"\(path)\"\(extraFlags)", pol)
 }
 
+// MARK: - session profile (shared by `profile` and `local command` / `local run`, docs/04 4.5.1)
+
+enum SessionTool: String, CaseIterable {
+    case claude, codex
+}
+
+/// Why a session profile was not written. `code` names the case; `local` maps it to an exit
+/// code (docs/04 4.5.6) and `profile` to its own message and exit 1.
+struct SessionFailure: Error {
+    enum Code: String {
+        case usage
+        case absent
+        case notServing = "not_serving"
+        case toolUnavailable = "tool_unavailable"
+        case cannotWrite = "cannot_write"
+        case roundTripFailed = "round_trip_failed"
+        case keyUnavailable = "key_unavailable"
+    }
+    let code: Code
+    let message: String
+    var candidates: [String]? = nil
+
+    init(_ code: Code, _ message: String, candidates: [String]? = nil) {
+        self.code = code
+        self.message = message
+        self.candidates = candidates
+    }
+}
+
+struct SessionRequest {
+    var kind: BackendKind
+    var tool: SessionTool = .claude
+    /// oMLX only: the tier whose model is the session's main model.
+    var tier: OMLXTier = .opus
+    var model: String? = nil
+    /// oMLX only: tier models for this profile, over oMLX's settings.json.
+    var overrides: [OMLXTier: String] = [:]
+    var statusLine: Bool? = nil
+}
+
+/// A written session profile and what a caller needs to start the session from it.
+struct SessionProfile {
+    let request: SessionRequest
+    let path: String
+    let model: String?
+    let tiers: TierModels?
+    /// Claude Code only (`policyFor`); nil for Codex.
+    let policy: ContextPolicy?
+    /// Codex only: the `-p` profile name.
+    let codexName: String?
+    /// The line `profile <kind>` prints (`claude --settings "<path>"`). Claude Code only.
+    let claudeCommand: String?
+}
+
+/// Writes the profile of `r` from one discovery `src`. Checks run before anything is written:
+/// the tool is offered on the kind, the backend is present, oMLX's key can be read, the
+/// backend serves, and every requested model is listed.
+func writeSessionProfile(_ r: SessionRequest, source src: SessionBackend) throws(SessionFailure) -> SessionProfile {
+    if r.tool == .codex {
+        let p = try writeCodexProfile(kind: r.kind, model: r.model, source: src)
+        return SessionProfile(request: r, path: p.path, model: p.model, tiers: nil, policy: nil,
+                              codexName: p.name, claudeCommand: nil)
+    }
+    let b = src.backend
+    guard b.present else {
+        throw SessionFailure(.absent, "\(r.kind.rawValue): not installed or not declared")
+    }
+    if r.kind == .omlx, src.omlxSettings?.key?.isEmpty ?? true {
+        throw SessionFailure(.keyUnavailable, "omlx: no auth.api_key in \(Paths.omlxSettings)")
+    }
+    guard b.serving else {
+        let why = b.notes.last.map { " (\($0))" } ?? ""
+        throw SessionFailure(.notServing, "\(r.kind.rawValue): not serving at \(b.base ?? "-")\(why)")
+    }
+    var omlx: OMLXSessionModels? = nil
+    if r.kind == .omlx {
+        do {
+            omlx = try resolveOMLXSessionModels(tier: r.tier, model: r.model, overrides: r.overrides,
+                                                backend: b, settings: src.omlxSettings)
+        } catch let e as OMLXModelFailure {
+            throw SessionFailure(.usage, e.message, candidates: b.models.map(\.id))
+        } catch {
+            throw SessionFailure(.usage, "\(error)")
+        }
+    }
+    guard let p = writeProfileFile(kind: r.kind, model: r.model, statusLine: r.statusLine, omlx: omlx, source: src) else {
+        throw SessionFailure(.cannotWrite, "cannot write \(Paths.profiles)/\(r.kind.rawValue).json")
+    }
+    return SessionProfile(request: r, path: p.path, model: p.policy.model, tiers: omlx?.tiers, policy: p.policy,
+                          codexName: nil, claudeCommand: p.command)
+}
+
 // MARK: - health check
 
+/// Result of one POST /v1/messages round trip (`roundTrip`).
+struct RoundTrip {
+    var ok: Bool
+    var status: Int
+    var error: String?
+    var elapsedMs: Int
+}
+
+/// One POST /v1/messages with `max_tokens` 4 on `model`, with the backend's request key.
+/// `check <kind>` calls it for each model it tries; `local check --tool api` calls it once.
+func roundTrip(_ src: SessionBackend, model: String, timeout: TimeInterval) -> RoundTrip {
+    let started = Date()
+    let r = probeMessages(base: src.backend.base ?? "", token: src.requestKey, model: model, timeout: timeout)
+    return RoundTrip(ok: r.ok, status: r.status, error: r.error,
+                     elapsedMs: Int(Date().timeIntervalSince(started) * 1000))
+}
+
 func checkBackend(_ kind: BackendKind) -> SwitchResult {
-    guard let b = backendFor(kind), b.serving, let base = b.base else {
+    let src = discoverForSession(kind)
+    let b = src.backend
+    guard b.serving, b.base != nil else {
         return SwitchResult(ok: false, message: "\(kind.rawValue): not serving")
     }
     // Probe up to 4 models (selected first). Some entries are non-chat models
@@ -611,11 +759,9 @@ func checkBackend(_ kind: BackendKind) -> SwitchResult {
     for m in b.models where tried.count < 4 {
         if !tried.contains(m.id) { tried.append(m.id) }
     }
-    // oMLX's key is not kept in Backend; it is read where the request is made.
-    let token = kind == .omlx ? readOMLXSettings()?.key : b.token
-    var last: (ok: Bool, status: Int, error: String?) = (false, 0, "no models")
+    var last = RoundTrip(ok: false, status: 0, error: "no models", elapsedMs: 0)
     for m in tried {
-        last = probeMessages(base: base, token: token, model: m, timeout: 12)
+        last = roundTrip(src, model: m, timeout: 12)
         if last.ok {
             return SwitchResult(ok: true, message: "\(b.title): OK (HTTP 200) model=\(m)")
         }

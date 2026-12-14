@@ -32,6 +32,13 @@ struct ModelInfo {
     var id: String
     var aliases: [String] = []
     var ctx: Int?
+    /// oMLX /v1/models/status only (docs/04 4.5.2); nil for the other backends.
+    var loaded: Bool? = nil
+    var maxOutputTokens: Int? = nil
+    /// `estimated_size`: the model's size on disk.
+    var diskBytes: Int64? = nil
+    /// `actual_size`: memory the loaded model takes now.
+    var residentBytes: Int64? = nil
 }
 
 struct Backend {
@@ -481,6 +488,14 @@ let STRINGS: [String: (String, String)] = [
                                        tiers from oMLX settings.json; flags apply to this profile only
       profile omlx --tool codex [--model id]
                                        write $CODEX_HOME/ccswitch-omlx.config.toml for `codex -p ccswitch-omlx`
+      local status [--kind K] [--serving] [--json]
+                                       local backends for agents (JSON schema_version 1)
+      local command <kind> [--tool claude|codex] [--mode interactive|oneshot] [--format shell|json]
+                                       write the session profile, print the command (starts nothing)
+      local run <kind> [--tool claude|codex] [-p PROMPT|--stdin] [--cwd DIR] [-- tool args]
+                                       write the profile and exec the tool (exit code is the tool's)
+      local check <kind> [--tool api|claude|codex] [--model id] [--timeout S] [--json]
+                                       one round trip; exits 0, 64, 66, 69, 72, 73, 76, 77
       policy [kind] [flags] [--json]   auto-compact window / resident budget
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     per-session context token load
@@ -512,6 +527,14 @@ let STRINGS: [String: (String, String)] = [
                                        티어는 oMLX settings.json 에서 읽음, 플래그는 이 프로파일에만 적용
       profile omlx --tool codex [--model id]
                                        `codex -p ccswitch-omlx` 용 $CODEX_HOME/ccswitch-omlx.config.toml 생성
+      local status [--kind K] [--serving] [--json]
+                                       에이전트용 로컬 백엔드 보고 (JSON schema_version 1)
+      local command <kind> [--tool claude|codex] [--mode interactive|oneshot] [--format shell|json]
+                                       세션 프로필을 쓰고 시작 명령을 출력 (아무것도 시작하지 않음)
+      local run <kind> [--tool claude|codex] [-p PROMPT|--stdin] [--cwd DIR] [-- 도구 인자]
+                                       프로필을 쓰고 도구를 exec (종료 코드는 도구의 것)
+      local check <kind> [--tool api|claude|codex] [--model id] [--timeout S] [--json]
+                                       왕복 요청 한 번. 종료 코드 0, 64, 66, 69, 72, 73, 76, 77
       policy [kind] [flags] [--json]   auto-compact 창/상주 예산
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하

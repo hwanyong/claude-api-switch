@@ -114,6 +114,12 @@ struct OMLXSettings {
     var haikuModel: String?
     /// `integrations.codex_model`: the model oMLX's own Codex launcher uses.
     var codexModel: String?
+    /// `scheduler.max_concurrent_requests`.
+    var maxConcurrentRequests: Int?
+    /// `memory.memory_guard_custom_ceiling_gb`: 0 means oMLX computes the ceiling itself.
+    var customCeilingGB: Double?
+    /// `auth.skip_api_key_verification`: true means oMLX accepts requests without the key.
+    var skipsKeyVerification: Bool?
 
     var tierModels: [String] {
         [opusModel, sonnetModel, haikuModel].compactMap { $0 }.filter { !$0.isEmpty }
@@ -141,6 +147,8 @@ func readOMLXSettings() -> OMLXSettings? {
     let auth = obj["auth"] as? [String: Any] ?? [:]
     let cc = obj["claude_code"] as? [String: Any] ?? [:]
     let integrations = obj["integrations"] as? [String: Any] ?? [:]
+    let scheduler = obj["scheduler"] as? [String: Any] ?? [:]
+    let memory = obj["memory"] as? [String: Any] ?? [:]
     return OMLXSettings(
         base: omlxConnectBase(host: server["host"] as? String,
                               port: server["port"] as? Int ?? 8000,
@@ -150,7 +158,10 @@ func readOMLXSettings() -> OMLXSettings? {
         opusModel: cc["opus_model"] as? String,
         sonnetModel: cc["sonnet_model"] as? String,
         haikuModel: cc["haiku_model"] as? String,
-        codexModel: integrations["codex_model"] as? String)
+        codexModel: integrations["codex_model"] as? String,
+        maxConcurrentRequests: scheduler["max_concurrent_requests"] as? Int,
+        customCeilingGB: (memory["memory_guard_custom_ceiling_gb"] as? NSNumber)?.doubleValue,
+        skipsKeyVerification: auth["skip_api_key_verification"] as? Bool)
 }
 
 /// `default_model` of GET /health (needs no key): the model oMLX serves when a request names none.
@@ -163,13 +174,13 @@ func fetchOMLXDefaultModel(base: String) -> String? {
 }
 
 /// `serving` needs both GET /health (no key) and GET /v1/models/status with the key.
-/// The key is not kept in `Backend`: callers that send a request read it again.
-func discoverOMLX() -> Backend {
+/// The key is not kept in `Backend`: a caller that sends a request takes it from `s`, the
+/// settings it read once and passes here (docs/04 4.5, one read per run).
+func discoverOMLX(_ s: OMLXSettings? = readOMLXSettings()) -> Backend {
     var b = Backend(kind: .omlx, title: T("menu.omlx"))
     let fm = FileManager.default
     b.present = fm.fileExists(atPath: Paths.omlxSettings) || fm.fileExists(atPath: Paths.omlxApp)
     guard b.present else { return b }
-    let s = readOMLXSettings()
     let base = s?.base ?? "http://127.0.0.1:8000"
     b.base = base
     if let mode = s?.mode, mode != "local" { b.notes.append("claude_code.mode \(mode)") }
@@ -214,9 +225,10 @@ struct OMLXSessionModels {
 /// `overrides` replace one tier for this call only. An empty tier takes the main model,
 /// as `omlx-cli launch claude` does. Every model must be listed by /v1/models/status:
 /// oMLX answers an unknown `model` with 404, so the session would fail on that tier.
+/// `s` is the caller's read of oMLX's settings.json.
 func resolveOMLXSessionModels(tier: OMLXTier, model: String?, overrides: [OMLXTier: String],
-                              backend b: Backend) throws -> OMLXSessionModels {
-    let s = readOMLXSettings()
+                              backend b: Backend,
+                              settings s: OMLXSettings? = readOMLXSettings()) throws -> OMLXSessionModels {
     let configured: [OMLXTier: String?] = [.opus: s?.opusModel, .sonnet: s?.sonnetModel, .haiku: s?.haikuModel]
     func tierModel(_ t: OMLXTier) -> String? {
         let v = overrides[t] ?? (configured[t] ?? nil)
@@ -254,8 +266,8 @@ func omlxKVBytesPerToken(logPath: String) -> Double? {
 
 /// `capMib` is (`final_ceiling` - `current_model_memory`) of GET /health: the memory left to
 /// KV caches under oMLX's ceiling at this moment. `prefillTps` is `avg_prefill_tps` of
-/// GET /api/status (needs the key). oMLX reports no slot, parked or eviction counters.
-func omlxResidency(base: String, maxContext: Int?) -> Residency {
+/// GET /api/status (needs `key`). oMLX reports no slot, parked or eviction counters.
+func omlxResidency(base: String, maxContext: Int?, key: String?) -> Residency {
     let logPath = Paths.omlxHome + "/logs/server.log"
     var r = Residency(logPath: logPath, engineMaxContext: maxContext)
     r.sampledAt = Date()
@@ -268,7 +280,7 @@ func omlxResidency(base: String, maxContext: Int?) -> Residency {
        let used = (pool["current_model_memory"] as? NSNumber)?.int64Value {
         r.capMib = Int(max(0, ceiling - used) / (1024 * 1024))
     }
-    guard let key = readOMLXSettings()?.key, !key.isEmpty else { return r }
+    guard let key, !key.isEmpty else { return r }
     let status = httpRequest(base + "/api/status", headers: ["Authorization": "Bearer \(key)"], timeout: 2)
     if status.status == 200,
        let obj = try? JSONSerialization.jsonObject(with: status.data) as? [String: Any],

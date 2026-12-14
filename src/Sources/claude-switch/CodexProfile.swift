@@ -7,14 +7,21 @@ import Foundation
 // written. The file holds no key: Codex runs `claude-switch backend-key <kind>` before each
 // request and sends its stdout as the Bearer token (decision Q3).
 
-struct CodexProfileFailure: Error { let message: String }
-
 struct CodexProfile {
     let path: String
     let name: String
     let model: String
     /// argv of an interactive session (4.4.3). `codex exec -p <name> <prompt>` is the single-shot form.
     var interactiveArgv: [String] { ["codex", "-p", name] }
+}
+
+/// Kinds offered for Codex sessions (decision Q4): the other kinds have not had a Codex turn
+/// run against them.
+func codexOffered(_ kind: BackendKind) -> SessionFailure? {
+    guard kind == .omlx else {
+        return SessionFailure(.toolUnavailable, "\(kind.rawValue): Codex sessions not verified (offered: omlx)")
+    }
+    return nil
 }
 
 /// Profile name and provider id. Not `omlx`: `omlx-cli launch codex_app` writes
@@ -42,24 +49,25 @@ private func tomlString(_ s: String) -> String {
     return out + "\""
 }
 
-/// Writes the Codex profile of `kind`. Only `omlx` is offered (decision Q4): the other kinds
-/// have not had a Codex turn run against them. `model`: the given id, else
-/// `integrations.codex_model` of oMLX's settings.json, else `default_model` of GET /health.
-/// The model must be listed by /v1/models/status; nothing is written otherwise.
-func writeCodexProfile(kind: BackendKind, model: String?) throws(CodexProfileFailure) -> CodexProfile {
-    guard kind == .omlx else {
-        throw CodexProfileFailure(message: "\(kind.rawValue): Codex sessions not verified (offered: omlx)")
+/// Writes the Codex profile of `kind`. Only `omlx` is offered (`codexOffered`). `model`: the
+/// given id, else `integrations.codex_model` of oMLX's settings.json, else `default_model` of
+/// GET /health. The model must be listed by /v1/models/status; nothing is written otherwise.
+/// `source` is the caller's one discovery of the backend and read of its settings.
+func writeCodexProfile(kind: BackendKind, model: String?,
+                       source: SessionBackend) throws(SessionFailure) -> CodexProfile {
+    if let refused = codexOffered(kind) { throw refused }
+    let b = source.backend
+    guard b.serving, let base = b.base else {
+        throw SessionFailure(.notServing, "\(kind.rawValue): backend not serving")
     }
-    guard let b = backendFor(kind), b.serving, let base = b.base else {
-        throw CodexProfileFailure(message: "\(kind.rawValue): backend not serving")
-    }
-    let configured = readOMLXSettings()?.codexModel.flatMap { $0.isEmpty ? nil : $0 }
+    let configured = source.omlxSettings?.codexModel.flatMap { $0.isEmpty ? nil : $0 }
     guard let id = model ?? configured ?? fetchOMLXDefaultModel(base: base) else {
-        throw CodexProfileFailure(message: "omlx: no model: integrations.codex_model is empty and GET /health has no default_model")
+        throw SessionFailure(.usage, "omlx: no model: integrations.codex_model is empty and GET /health has no default_model")
     }
     guard let info = b.models.first(where: { $0.id == id }) else {
-        throw CodexProfileFailure(message: "omlx: not listed by /v1/models/status: \(id). Candidates: "
-                                  + b.models.map { $0.id }.joined(separator: ", "))
+        let ids = b.models.map { $0.id }
+        throw SessionFailure(.usage, "omlx: not listed by /v1/models/status: \(id). Candidates: "
+                             + ids.joined(separator: ", "), candidates: ids)
     }
 
     let name = codexProfileName(kind)
@@ -82,7 +90,7 @@ func writeCodexProfile(kind: BackendKind, model: String?) throws(CodexProfileFai
     ]
     let path = codexProfilePath(kind)
     guard atomicWrite(path, Data(lines.joined(separator: "\n").utf8), fileMode: 0o600) else {
-        throw CodexProfileFailure(message: "cannot write \(path)")
+        throw SessionFailure(.cannotWrite, "cannot write \(path)")
     }
     return CodexProfile(path: path, name: name, model: info.id)
 }

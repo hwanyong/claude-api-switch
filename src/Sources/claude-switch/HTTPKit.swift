@@ -121,7 +121,55 @@ func fetchOMLXModelStatus(base: String, token: String,
         guard let id = m["id"] as? String,
               let type = m["model_type"] as? String, chatTypes.contains(type),
               (m["is_hidden"] as? Bool) != true else { return nil }
-        return ModelInfo(id: id, ctx: m["max_context_window"] as? Int)
+        return ModelInfo(id: id, ctx: m["max_context_window"] as? Int,
+                         loaded: m["loaded"] as? Bool,
+                         maxOutputTokens: m["max_tokens"] as? Int,
+                         diskBytes: (m["estimated_size"] as? NSNumber)?.int64Value,
+                         residentBytes: (m["actual_size"] as? NSNumber)?.int64Value)
     }
     return (200, models, nil)
+}
+
+/// Values of oMLX's GET /api/status (needs the key). Every field is optional: oMLX may rename
+/// one between versions, and a missing value is reported as null (docs/04 4.7).
+struct OMLXServerStatus {
+    var version: String?
+    var defaultModel: String?
+    var activeRequests: Int?
+    var waitingRequests: Int?
+    var avgPrefillTps: Double?
+    var avgGenerationTps: Double?
+    /// `model_memory_max`: oMLX's memory ceiling (`final_ceiling` of /health).
+    var modelMemoryMaxBytes: Int64?
+    /// `model_memory_used`: memory the loaded models take.
+    var modelMemoryUsedBytes: Int64?
+}
+
+func fetchOMLXServerStatus(base: String, token: String, timeout: TimeInterval = 3) -> OMLXServerStatus? {
+    let r = httpRequest(base + "/api/status", headers: ["Authorization": "Bearer \(token)"], timeout: timeout)
+    guard r.status == 200,
+          let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any] else { return nil }
+    return OMLXServerStatus(
+        version: obj["version"] as? String,
+        defaultModel: obj["default_model"] as? String,
+        activeRequests: obj["active_requests"] as? Int,
+        waitingRequests: obj["waiting_requests"] as? Int,
+        avgPrefillTps: (obj["avg_prefill_tps"] as? NSNumber)?.doubleValue,
+        avgGenerationTps: (obj["avg_generation_tps"] as? NSNumber)?.doubleValue,
+        modelMemoryMaxBytes: (obj["model_memory_max"] as? NSNumber)?.int64Value,
+        modelMemoryUsedBytes: (obj["model_memory_used"] as? NSNumber)?.int64Value)
+}
+
+/// Whether a POST route exists, read from the status of a request with an empty JSON body
+/// (docs/04 4.5.2). The body fails validation, so no model is loaded and nothing is generated.
+/// 400 or 422: the route exists. 404 or 405: it does not. Anything else: not known (nil).
+func probeRoute(_ url: String, headers: [String: String], timeout: TimeInterval = 3) -> Bool? {
+    var h = headers
+    h["content-type"] = "application/json"
+    let r = httpRequest(url, method: "POST", headers: h, body: Data("{}".utf8), timeout: timeout)
+    switch r.status {
+    case 400, 422: return true
+    case 404, 405: return false
+    default: return nil
+    }
 }

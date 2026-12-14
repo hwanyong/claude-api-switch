@@ -85,6 +85,9 @@ func cliMain(_ args: [String]) -> Int32 {
     case "sessions":
         return sessionsMain(rest)
 
+    case "local":
+        return localMain(rest)
+
     case "install-cli":
         let res = installCLIShortcuts(targetDir: opt("--dir"))
         guard res.ok else {
@@ -240,48 +243,42 @@ func cliMain(_ args: [String]) -> Int32 {
                   + "       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]\n"
                   + "       profile omlx --tool codex [--model id]"); return 2
         }
-        switch opt("--tool") ?? "claude" {
-        case "claude": break
-        case "codex":
-            do {
-                let p = try writeCodexProfile(kind: kind, model: opt("--model"))
-                print(p.path)
-                print(p.interactiveArgv.joined(separator: " "))
-                print("  model \(p.model)")
-                return 0
-            } catch let e {
-                print(e.message); return 1
-            }
-        default:
+        guard let tool = SessionTool(rawValue: opt("--tool") ?? "claude") else {
             print("bad --tool: \(opt("--tool") ?? "") (claude|codex)"); return 2
         }
-        let line: Bool? = args.contains("--no-statusline") ? false : (args.contains("--statusline") ? true : nil)
-        // oMLX tiers are checked before anything is written: an unknown model stops here.
-        var omlx: OMLXSessionModels? = nil
-        if kind == .omlx {
+        // Same function as `local command` (docs/04 4.5.1); this front end keeps its own output.
+        var req = SessionRequest(kind: kind, tool: tool, model: opt("--model"))
+        if tool == .claude {
+            req.statusLine = args.contains("--no-statusline") ? false : (args.contains("--statusline") ? true : nil)
+        }
+        if tool == .claude && kind == .omlx {
             guard let tier = OMLXTier(rawValue: opt("--tier") ?? "opus") else {
                 print("bad --tier: \(opt("--tier") ?? "") (opus|sonnet|haiku)"); return 2
             }
-            guard let b = backendFor(.omlx), b.serving else { print("cannot write profile (backend not serving?)"); return 1 }
-            var overrides: [OMLXTier: String] = [:]
-            for t in OMLXTier.allCases { overrides[t] = opt("--" + t.rawValue) }
-            do {
-                omlx = try resolveOMLXSessionModels(tier: tier, model: opt("--model"), overrides: overrides, backend: b)
-            } catch let e as OMLXModelFailure {
-                print(e.message); return 1
-            } catch {
-                print("\(error)"); return 1
-            }
+            req.tier = tier
+            for t in OMLXTier.allCases { req.overrides[t] = opt("--" + t.rawValue) }
         }
-        if let p = writeProfileFile(kind: kind, model: opt("--model"), statusLine: line, omlx: omlx) {
+        if tool == .codex, let refused = codexOffered(kind) { print(refused.message); return 1 }
+        let p: SessionProfile
+        do {
+            p = try writeSessionProfile(req, source: discoverForSession(kind))
+        } catch let e {
+            let unwritten = tool == .claude && e.code != .usage
+            print(unwritten ? "cannot write profile (backend not serving?)" : e.message)
+            return 1
+        }
+        if tool == .codex {
             print(p.path)
-            print(p.command)
-            print("  " + policyLine(p.policy) + "  (" + p.policy.windowReason + ")")
-            for w in p.policy.warnings { print("  " + (w.level == .danger ? "⛔ " : "⚠ ") + w.text) }
+            print(["codex", "-p", p.codexName ?? ""].joined(separator: " "))
+            print("  model \(p.model ?? "")")
             return 0
         }
-        print("cannot write profile (backend not serving?)")
-        return 1
+        guard let pol = p.policy else { return 1 }
+        print(p.path)
+        print(p.claudeCommand ?? "")
+        print("  " + policyLine(pol) + "  (" + pol.windowReason + ")")
+        for w in pol.warnings { print("  " + (w.level == .danger ? "⛔ " : "⚠ ") + w.text) }
+        return 0
 
     case "policy":
         // policy [kind] [--window 120k] [--sessions N] [--wait S] [--hard|--soft] [--json]
