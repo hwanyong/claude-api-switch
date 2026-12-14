@@ -127,9 +127,12 @@ private func fail(_ e: SessionFailure, command: String, json: Bool, extra: [Stri
     return code
 }
 
-/// One `/bin/sh` word: single-quoted, with `'` written as `'\''`.
+/// One `/bin/sh` word. A word of flag characters (`-`, letters, digits, `_`, `=`, `.`, `,`, `:`)
+/// stays bare; any other word, and every path, is single-quoted with `'` written as `'\''` (4.5.3).
 private func shellQuote(_ s: String) -> String {
-    "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    let bare = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=.,:")
+    if !s.isEmpty, !s.contains("/"), s.unicodeScalars.allSatisfy({ bare.contains($0) }) { return s }
+    return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
 private func homeTilde(_ path: String) -> String {
