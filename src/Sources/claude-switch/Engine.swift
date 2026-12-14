@@ -91,6 +91,19 @@ func envSet(base: String, token: String?, model: String?, tiers: TierModels? = n
     return s
 }
 
+/// env block of a session profile (`claude --settings <file>`): `set` plus every
+/// MANAGED_KEYS key it leaves out, written as "". Claude Code merges the profile's env
+/// over ~/.claude/settings.json key by key, so a key the profile omits keeps the global
+/// value (a global ANTHROPIC_AUTH_TOKEN wins over the profile's apiKeyHelper; a global
+/// tier model is requested from this backend). Claude Code reads an empty value as unset:
+/// card k26 ran Claude Code 2.1.346 with ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL and the
+/// model variables set to "" and saw apiKeyHelper's key, the default host and default models.
+func sessionProfileEnv(_ set: [String: String]) -> [String: String] {
+    var env = set
+    for k in MANAGED_KEYS where env[k] == nil { env[k] = "" }
+    return env
+}
+
 func backendFor(_ kind: BackendKind) -> Backend? {
     let cfg = Store.load()
     switch kind {
@@ -413,23 +426,25 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
 
     let sel: String?
     var doc: [String: Any]
+    var set: [String: String]
     let pol: ContextPolicy
     var extraFlags = ""
     var tiers: TierModels? = nil
     if kind == .console {
         sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["console"])
         pol = policyFor(.console, model: sel)
-        var set: [String: String] = [:]
+        set = [:]
         if let m = sel, !m.isEmpty { set[ENV_MODEL] = m }
         if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
             set[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
         }
-        doc = ["apiKeyHelper": managedApiKeyHelperCommand(for: .console), "env": set]
+        doc = ["apiKeyHelper": managedApiKeyHelperCommand(for: .console)]
         if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
     } else if kind == .hybrid {
         sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"])
         pol = policyFor(.hybrid, model: sel)
-        doc = ["env": [String: String]()]
+        set = [:]
+        doc = [:]
         if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
         ensureDir(Paths.profiles)
         let mcpPath = Paths.profiles + "/hybrid.mcp.json"
@@ -451,25 +466,26 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         sel = models.main
         tiers = models.tiers
         pol = policyFor(.omlx, omlx: models)
-        // No ANTHROPIC_AUTH_TOKEN: the key is read at each request by `backend-key omlx`.
-        var set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
+        // ANTHROPIC_AUTH_TOKEN stays "" (sessionProfileEnv): the key is read at each request
+        // by `backend-key omlx`.
+        set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
         for (k, v) in policyEnv(pol) { set[k] = v }
         for (k, v) in OMLX_PROFILE_ENV { set[k] = v }
-        doc = ["env": set,
-               "apiKeyHelper": managedApiKeyHelperCommand(for: .omlx),
+        doc = ["apiKeyHelper": managedApiKeyHelperCommand(for: .omlx),
                "permissions": ["deny": ["LSP"]],
                "useAutoModeDuringPlan": false]
         let st = policySettings(pol, statusLineCommand: cmd)
         for (k, v) in st { doc[k] = v }
     } else {
         sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
-        var set = envSet(base: base, token: b.token, model: sel)
+        set = envSet(base: base, token: b.token, model: sel)
         pol = policyFor(kind, model: sel)
         for (k, v) in policyEnv(pol) { set[k] = v }
-        doc = ["env": set]
+        doc = [:]
         let st = policySettings(pol, statusLineCommand: cmd)
         for (k, v) in st { doc[k] = v }
     }
+    doc["env"] = sessionProfileEnv(set)
     var meta: [String: Any] = [
         "kind": kind.rawValue, "model": sel ?? "",
         "compact_window": pol.compactWindow ?? 0,

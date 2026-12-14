@@ -201,18 +201,17 @@ func ensureFastConsoleProfile(modelOverride: String?) -> (ok: Bool, pathOrError:
     let rawModel = modelOverride ?? cfg.modelFor?["console"]
     let sel = (rawModel == "auto" || rawModel == "default" || rawModel?.isEmpty == true) ? nil : rawModel
 
+    // ANTHROPIC_BASE_URL is "" without an override (sessionProfileEnv), so a global base
+    // in ~/.claude/settings.json does not carry over and Claude Code uses its default.
     var env: [String: String] = [ENV_ATTR: "0"]
-    let curGlobalBase = SettingsEditor().currentEnv()[ENV_BASE]
     if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
         env[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
-    } else if curGlobalBase != nil {
-        env[ENV_BASE] = Paths.consoleBase
     }
     if let m = sel { env[ENV_MODEL] = m }
 
     var doc: [String: Any] = [
         "apiKeyHelper": managedApiKeyHelperCommand(),
-        "env": env
+        "env": sessionProfileEnv(env)
     ]
     let ov = cfg.policyFor?["console"] ?? BackendPolicy()
     if ov.statusLine ?? true {
