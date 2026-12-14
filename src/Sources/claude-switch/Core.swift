@@ -387,6 +387,8 @@ let STRINGS: [String: (String, String)] = [
     "menu.ctx.sessions": ("Live token load", "실시간 토큰 부하"),
     "switch.ok": ("Switched", "전환 완료"),
     "switch.fail": ("Switch failed", "전환 실패"),
+    "switch.omlx.profile": ("The session profile (profile omlx) also sets API_TIMEOUT_MS, CLAUDE_CODE_AUTO_MODE_SERVER, permissions.deny LSP and useAutoModeDuringPlan; the global switch does not",
+                            "세션 프로필(profile omlx)은 API_TIMEOUT_MS · CLAUDE_CODE_AUTO_MODE_SERVER · permissions.deny LSP · useAutoModeDuringPlan 도 씁니다. 전역 전환은 쓰지 않습니다"),
     "policy.nowindow": ("model window unknown: /v1/models reports no n_ctx, so the real window cannot be stated",
                         "모델 컨텍스트 창 미확인: /v1/models에 n_ctx가 없어 실제 창을 지정할 수 없음"),
     "policy.noresidency": ("engine residency not measured: no conversation-cache lines in the engine log",
@@ -451,7 +453,7 @@ let STRINGS: [String: (String, String)] = [
 
       status [--json]                  current backend + detection
       list                             supported backends
-      switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
+      switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom|omlx)
       ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
       sessions [--all] [--json]        list Claude Code session IDs for -s
       install-cli                      install cc-ask & claude-switch into ~/.local/bin
@@ -480,7 +482,7 @@ let STRINGS: [String: (String, String)] = [
 
       status [--json]                  현재 백엔드 + 감지 결과
       list                             지원 백엔드
-      switch <kind> [--model id|auto]  전역 전환 (official|console|hybrid|lmstudio|strata|custom)
+      switch <kind> [--model id|auto]  전역 전환 (official|console|hybrid|lmstudio|strata|custom|omlx)
       ask [-s <세션ID>] "<질문>"       특정 세션 단발 콘솔 크레딧 질문 (별칭: cc-ask)
       sessions [--all] [--json]        세션 ID 목록 조회 (-s 지정용)
       install-cli                      ~/.local/bin 에 cc-ask · claude-switch 설치

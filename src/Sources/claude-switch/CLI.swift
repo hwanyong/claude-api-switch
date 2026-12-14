@@ -202,7 +202,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "switch":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: switch official|console|hybrid|lmstudio|strata|custom [--model id|auto] [--no-autostart]"); return 2
+            print("usage: switch official|console|hybrid|lmstudio|strata|custom|omlx [--model id|auto] [--no-autostart]"); return 2
         }
         let r = switchTo(kind, model: opt("--model"), autoStart: !args.contains("--no-autostart"))
         print(r.message)

@@ -31,26 +31,9 @@ func gatherStatus() -> StatusInfo {
     let hyb = discoverHybrid(cfg: cfg, consoleBackend: con)
     st.backends = [official, con, hyb, lm, str, omx, cus]
 
-    let conOverrideBase = Paths.consoleBaseOverride.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
-    if let base = env[ENV_BASE] {
-        if let cb = conOverrideBase, base == cb, ed.currentHasManagedApiKeyHelper() {
-            st.currentKind = .console
-        } else if let sb = str.base, base == sb {
-            st.currentKind = .strata
-        } else if let lb = lm.base, base == lb {
-            st.currentKind = .lmstudio
-        } else if strataInstances().contains(where: { "http://\($0.host):\($0.port)" == base }) {
-            st.currentKind = .strata
-        } else {
-            st.currentKind = .custom
-        }
-    } else if ed.currentHasManagedApiKeyHelper() || (env[ENV_APIKEY]?.isEmpty == false) {
-        st.currentKind = .console
-    } else if ed.currentHasManagedMcpServer() {
-        st.currentKind = .hybrid
-    } else {
-        st.currentKind = .official
-    }
+    st.currentKind = backendKind(env: env, managedApiKeyHelper: ed.currentHasManagedApiKeyHelper(),
+                                 managedMcpServer: ed.currentHasManagedMcpServer(),
+                                 discovered: [omx, str, lm])
     if st.currentKind == .hybrid {
         st.currentModel = cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]
     } else {
@@ -58,6 +41,34 @@ func gatherStatus() -> StatusInfo {
     }
     st.currentBase = env[ENV_BASE]
     return st
+}
+
+/// The kind named by Claude Code settings: `env` is an env block (the `env` of settings.json
+/// for `status`, the session's process environment for the status line). The one place that
+/// maps an endpoint to a kind, so `status` and the status line name a session the same way.
+/// `discovered` holds backends a caller already discovered; their `base` is matched first.
+/// Without them only local files are read (no request), so the status line stays cheap:
+/// oMLX's settings.json, Strata's instance files, LM Studio's server config port and 1234.
+/// A caller that cannot read settings.json's apiKeyHelper or ~/.claude.json passes false.
+/// An empty value counts as absent: a session profile writes "" for the keys it does not set.
+func backendKind(env: [String: String], managedApiKeyHelper: Bool, managedMcpServer: Bool,
+                 discovered: [Backend] = []) -> BackendKind {
+    guard let base = env[ENV_BASE], !base.isEmpty else {
+        if managedApiKeyHelper || env[ENV_APIKEY]?.isEmpty == false { return .console }
+        return managedMcpServer ? .hybrid : .official
+    }
+    // oMLX before console: both write a managed apiKeyHelper (docs/04 4.3.7).
+    let omlxBase = discovered.first { $0.kind == .omlx }?.base ?? readOMLXSettings()?.base
+    if base == omlxBase { return .omlx }
+    let consoleBase = Paths.consoleBaseOverride.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+    if managedApiKeyHelper, base == consoleBase { return .console }
+    if let hit = discovered.first(where: { ($0.kind == .strata || $0.kind == .lmstudio) && $0.base == base }) {
+        return hit.kind
+    }
+    if strataInstances().contains(where: { "http://\($0.host):\($0.port)" == base }) { return .strata }
+    let lmPorts = [lmConfigPort(), 1234].compactMap { $0 }
+    if lmPorts.contains(where: { "http://127.0.0.1:\($0)" == base }) { return .lmstudio }
+    return .custom
 }
 
 // MARK: - env construction
@@ -411,8 +422,65 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
             return SwitchResult(ok: false, message: "\(error)")
         }
 
+    case .omlx:
+        return switchToOMLX(model: model, editor: ed)
+
     default:
         return SwitchResult(ok: false, message: "unsupported target: \(kind.rawValue)")
+    }
+}
+
+/// Global `switch omlx` (docs/04 4.3.6, global column): the MANAGED_KEYS env of the tier form
+/// and the managed `backend-key omlx` apiKeyHelper, nothing else. Every other MANAGED_KEYS key
+/// is removed, so a token another backend left in settings.json does not take precedence over
+/// the helper. The tiers are read from oMLX's settings.json and not stored (decision Q1).
+/// oMLX is not started: a stopped server refuses the switch and leaves the file as it was.
+private func switchToOMLX(model: String?, editor ed: SettingsEditor) -> SwitchResult {
+    let b = discoverOMLX()
+    guard b.serving, let base = b.base else {
+        let msg = b.notes.last ?? T("note.omlx.down")
+        logEvent("switch.fail", ["to": "omlx", "error": msg])
+        return SwitchResult(ok: false, message: msg)
+    }
+    let models: OMLXSessionModels
+    do {
+        // "auto" and "default" mean the opus tier, as for the other kinds' stored model.
+        let explicit = (model == "auto" || model == "default" || model?.isEmpty == true) ? nil : model
+        models = try resolveOMLXSessionModels(tier: .opus, model: explicit, overrides: [:], backend: b)
+    } catch let e as OMLXModelFailure {
+        logEvent("switch.fail", ["to": "omlx", "error": e.message])
+        return SwitchResult(ok: false, message: e.message)
+    } catch {
+        logEvent("switch.fail", ["to": "omlx", "error": "\(error)"])
+        return SwitchResult(ok: false, message: "\(error)")
+    }
+    let pol = policyFor(.omlx, omlx: models)
+    var set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
+    for (k, v) in policyEnv(pol) { set[k] = v }
+    let rem = MANAGED_KEYS.filter { set[$0] == nil }
+    do {
+        let bk = try ed.apply(set: set, remove: rem,
+                              setApiKeyHelper: managedApiKeyHelperCommand(for: .omlx),
+                              tag: "to-omlx")
+        try ed.setManagedMcpServer(enabled: false, command: selfExe())
+        logEvent("switch.ok", ["to": "omlx", "base": base, "model": models.main,
+                               "opus": models.tiers.opus, "sonnet": models.tiers.sonnet,
+                               "haiku": models.tiers.haiku, "backup": bk ?? ""])
+        var w = ""
+        // Only a danger line is shown: the info lines describe omlxPolicy's inputs, and the
+        // caution about autoCompactWindow concerns the session profile, which this switch does not write.
+        if let worst = pol.warnings.first(where: { $0.level == .danger }) {
+            w = "\n⚠ " + worst.text
+        }
+        return SwitchResult(ok: true,
+            message: T("switch.ok") + " → \(b.title) · \(models.main)" + w
+                + "\n" + T("switch.omlx.profile"), backup: bk)
+    } catch let e as SettingsFailure {
+        logEvent("switch.fail", ["to": "omlx", "error": e.message])
+        return SwitchResult(ok: false, message: e.message)
+    } catch {
+        logEvent("switch.fail", ["to": "omlx", "error": "\(error)"])
+        return SwitchResult(ok: false, message: "\(error)")
     }
 }
 

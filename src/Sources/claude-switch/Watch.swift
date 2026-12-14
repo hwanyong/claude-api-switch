@@ -131,15 +131,12 @@ func statuslineMain() -> Int32 {
     let sid = (obj["session_id"] as? String) ?? ""
     let project = ((dir as NSString).lastPathComponent)
 
-    // Which backend is this session on? The profile env is inherited by the child.
+    // Which backend is this session on? The profile env is inherited by the child. The
+    // session's apiKeyHelper and MCP servers are not in its environment, so only the
+    // endpoint decides.
     let env = ProcessInfo.processInfo.environment
-    let base = env[ENV_BASE]
-    var kind: BackendKind = .official
-    if let base {
-        if strataInstances().contains(where: { "http://\($0.host):\($0.port)" == base }) { kind = .strata }
-        else if base.contains("127.0.0.1:1234") { kind = .lmstudio }
-        else { kind = .custom }
-    }
+    let base = env[ENV_BASE].flatMap { $0.isEmpty ? nil : $0 }
+    let kind = backendKind(env: env, managedApiKeyHelper: false, managedMcpServer: false)
     // A loopback endpoint bills nothing, so Claude Code's list-price estimate is neither shown nor recorded.
     let costUsd = isLoopbackBase(base) ? nil : (obj["cost"] as? [String: Any])?["total_cost_usd"] as? Double
 
