@@ -180,6 +180,91 @@ func discoverOMLX() -> Backend {
     return b
 }
 
+// MARK: - oMLX session models (docs/04 4.3.2)
+
+enum OMLXTier: String, CaseIterable {
+    case opus, sonnet, haiku
+}
+
+struct OMLXModelFailure: Error { let message: String }
+
+/// The main model of one oMLX session and the model of each tier.
+struct OMLXSessionModels {
+    var main: String
+    var tiers: TierModels
+
+    /// Every model the session can request; the context window is the smallest of theirs.
+    var ids: [String] { [main, tiers.opus, tiers.sonnet, tiers.haiku] }
+}
+
+/// Tiers come from `claude_code.*` of oMLX's settings.json at each call (decision Q1);
+/// `overrides` replace one tier for this call only. An empty tier takes the main model,
+/// as `omlx-cli launch claude` does. Every model must be listed by /v1/models/status:
+/// oMLX answers an unknown `model` with 404, so the session would fail on that tier.
+func resolveOMLXSessionModels(tier: OMLXTier, model: String?, overrides: [OMLXTier: String],
+                              backend b: Backend) throws -> OMLXSessionModels {
+    let s = readOMLXSettings()
+    let configured: [OMLXTier: String?] = [.opus: s?.opusModel, .sonnet: s?.sonnetModel, .haiku: s?.haikuModel]
+    func tierModel(_ t: OMLXTier) -> String? {
+        let v = overrides[t] ?? (configured[t] ?? nil)
+        return (v?.isEmpty == false) ? v : nil
+    }
+    guard let main = model.flatMap({ $0.isEmpty ? nil : $0 }) ?? tierModel(tier) ?? b.model else {
+        throw OMLXModelFailure(message: "omlx: no model: claude_code.\(tier.rawValue)_model is empty and /v1/models/status lists none")
+    }
+    let models = OMLXSessionModels(main: main, tiers: TierModels(
+        opus: tierModel(.opus) ?? main,
+        sonnet: tierModel(.sonnet) ?? main,
+        haiku: tierModel(.haiku) ?? main))
+    let listed = Set(b.models.map(\.id))
+    let named: [(String, String)] = [("main", models.main), ("opus", models.tiers.opus),
+                                     ("sonnet", models.tiers.sonnet), ("haiku", models.tiers.haiku)]
+    let unknown = named.filter { !listed.contains($0.1) }
+    guard unknown.isEmpty else {
+        let what = unknown.map { "\($0.0)=\($0.1)" }.joined(separator: ", ")
+        throw OMLXModelFailure(message: "omlx: not listed by /v1/models/status: \(what). Candidates: "
+                               + b.models.map(\.id).joined(separator: ", "))
+    }
+    return models
+}
+
+// MARK: - oMLX residency (docs/04 4.3.5)
+
+/// Bytes of KV cache per token from the last `KV override N KB/tok` line of oMLX's log.
+/// No HTTP endpoint reports this number.
+func omlxKVBytesPerToken(logPath: String) -> Double? {
+    guard let text = tailText(logPath),
+          let kb = regexMatches(text, "KV override ([\\d.]+) KB/tok").last.flatMap({ Double($0.first ?? "") })
+    else { return nil }
+    return kb * 1024
+}
+
+/// `capMib` is (`final_ceiling` - `current_model_memory`) of GET /health: the memory left to
+/// KV caches under oMLX's ceiling at this moment. `prefillTps` is `avg_prefill_tps` of
+/// GET /api/status (needs the key). oMLX reports no slot, parked or eviction counters.
+func omlxResidency(base: String, maxContext: Int?) -> Residency {
+    let logPath = Paths.omlxHome + "/logs/server.log"
+    var r = Residency(logPath: logPath, engineMaxContext: maxContext)
+    r.sampledAt = Date()
+    r.bytesPerToken = omlxKVBytesPerToken(logPath: logPath)
+    let health = httpRequest(base + "/health", timeout: 2)
+    if health.status == 200,
+       let obj = try? JSONSerialization.jsonObject(with: health.data) as? [String: Any],
+       let pool = obj["engine_pool"] as? [String: Any],
+       let ceiling = (pool["final_ceiling"] as? NSNumber)?.int64Value,
+       let used = (pool["current_model_memory"] as? NSNumber)?.int64Value {
+        r.capMib = Int(max(0, ceiling - used) / (1024 * 1024))
+    }
+    guard let key = readOMLXSettings()?.key, !key.isEmpty else { return r }
+    let status = httpRequest(base + "/api/status", headers: ["Authorization": "Bearer \(key)"], timeout: 2)
+    if status.status == 200,
+       let obj = try? JSONSerialization.jsonObject(with: status.data) as? [String: Any],
+       let tps = (obj["avg_prefill_tps"] as? NSNumber)?.doubleValue, tps > 0 {
+        r.prefillTps = tps
+    }
+    return r
+}
+
 // MARK: - Console API key discovery (Keychain + GET /v1/models with TTL cache)
 
 private struct ConsoleCacheEntry {

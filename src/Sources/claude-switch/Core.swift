@@ -401,6 +401,12 @@ let STRINGS: [String: (String, String)] = [
                           "autoCompactEnabled=false: 세션을 막는 장치가 없음, prompt-too-long까지 성장"),
     "policy.override": ("profile overrides settings.json autoCompactWindow:", "프로파일이 settings.json의 autoCompactWindow를 덮어씀:"),
     "policy.yourwindow": ("settings.json window", "settings.json 창"),
+    "policy.omlx.capmoment": ("oMLX resident budget is one reading of GET /health: final_ceiling moves with the memory use of other apps",
+                              "oMLX 상주 예산은 GET /health 한 번의 값: final_ceiling 은 다른 앱의 메모리 사용에 따라 바뀜"),
+    "policy.omlx.avgprefill": ("oMLX prefill speed is avg_prefill_tps, an average over every request since server start",
+                               "oMLX prefill 속도는 avg_prefill_tps, 서버 시작 뒤 모든 요청의 평균"),
+    "policy.omlx.capassumed": ("oMLX KV budget is taken as final_ceiling - current_model_memory, an upper bound: oMLX throttles prefill at about 90% of final_ceiling, and its buffer pool and prefill buffers use the same memory",
+                               "oMLX KV 예산은 final_ceiling - current_model_memory 로 계산한 상한: oMLX 는 final_ceiling 의 약 90% 에서 prefill 을 조이고, buffer pool 과 prefill 버퍼가 같은 메모리를 씀"),
     "ui.none": ("(none)", "(없음)"),
     "ui.ok": ("OK", "확인"),
     "ui.cancel": ("Cancel", "취소"),
@@ -461,6 +467,8 @@ let STRINGS: [String: (String, String)] = [
       models <kind>                    detected models (n_ctx / max_input_tokens)
       check <kind>                     POST /v1/messages round trip
       profile <kind> [--model id]      write a session profile + print its command
+      profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
+                                       tiers from oMLX settings.json; flags apply to this profile only
       policy [kind] [flags] [--json]   auto-compact window / resident budget
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     per-session context token load
@@ -488,6 +496,8 @@ let STRINGS: [String: (String, String)] = [
       models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
       check <kind>                     POST /v1/messages 왕복 확인
       profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
+      profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
+                                       티어는 oMLX settings.json 에서 읽음, 플래그는 이 프로파일에만 적용
       policy [kind] [flags] [--json]   auto-compact 창/상주 예산
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하

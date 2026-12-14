@@ -54,7 +54,8 @@ func tailText(_ path: String, maxBytes: Int = 3_000_000) -> String? {
     return String(data: fh.readDataToEndOfFile(), encoding: .utf8)
 }
 
-private func matches(_ text: String, _ pattern: String) -> [[String]] {
+/// Capture groups of every match of `pattern` in `text`, one array per match.
+func regexMatches(_ text: String, _ pattern: String) -> [[String]] {
     guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
     let r = NSRange(text.startIndex..., in: text)
     return re.matches(in: text, range: r).compactMap { m in
@@ -80,16 +81,16 @@ func strataResidency(logPath: String, maxContext: Int?) -> Residency? {
     guard let text = tailText(logPath) else { return nil }
     r.sampledAt = fileMTime(logPath)
 
-    if let last = matches(text, "conversation cache sized from the free RAM: (\\d+) MiB for up to (\\d+) parked").last,
+    if let last = regexMatches(text, "conversation cache sized from the free RAM: (\\d+) MiB for up to (\\d+) parked").last,
        let mib = Int(last.first ?? "") {
         r.capMib = mib
         r.slots = Int(last[1])
     }
-    if let last = matches(text, "parked=\\d+ bytes=(\\d+) evictions=(\\d+)").last {
+    if let last = regexMatches(text, "parked=\\d+ bytes=(\\d+) evictions=(\\d+)").last {
         r.parkedBytes = Int(last.first ?? "")
         r.evictions = Int(last[1])
     }
-    let parks = matches(text, "parked (\\d+) tokens in [\\d.]+ ms; parked=(\\d+) bytes=(\\d+) evictions=\\d+ snapshot_bytes=(\\d+)")
+    let parks = regexMatches(text, "parked (\\d+) tokens in [\\d.]+ ms; parked=(\\d+) bytes=(\\d+) evictions=\\d+ snapshot_bytes=(\\d+)")
     var perTok: [Double] = []
     var prev: (tok: Double, bytes: Double)?
     for p in parks {
@@ -101,7 +102,7 @@ func strataResidency(logPath: String, maxContext: Int?) -> Residency? {
         prev = (tok, snap)
     }
     r.bytesPerToken = median(perTok)
-    let reads = matches(text, "\\+ (\\d+) read in (\\d+) ms \\(([\\d.]+) tok/s\\)")
+    let reads = regexMatches(text, "\\+ (\\d+) read in (\\d+) ms \\(([\\d.]+) tok/s\\)")
     r.prefillTps = median(reads.compactMap { Double($0[2]) })
     return r
 }

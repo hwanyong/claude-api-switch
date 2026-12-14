@@ -62,11 +62,27 @@ func gatherStatus() -> StatusInfo {
 
 // MARK: - env construction
 
-func envSet(base: String, token: String?, model: String?) -> [String: String] {
+/// The model of each Claude Code tier (the `opus`, `sonnet` and `haiku` aliases).
+struct TierModels {
+    var opus: String
+    var sonnet: String
+    var haiku: String
+}
+
+/// One-model form: every tier variable takes `model`. Tier form (`tiers` given, oMLX):
+/// each tier variable takes its own model and the small/fast model is the haiku tier's.
+func envSet(base: String, token: String?, model: String?, tiers: TierModels? = nil) -> [String: String] {
     var s = [ENV_BASE: base, ENV_ATTR: "0"]
     if let t = token, !t.isEmpty { s[ENV_TOKEN] = t }
+    if let m = model, !m.isEmpty { s[ENV_MODEL] = m }
+    if let t = tiers {
+        s[ENV_OPUS] = t.opus
+        s[ENV_SONNET] = t.sonnet
+        s[ENV_HAIKU] = t.haiku
+        s[ENV_SMALL] = t.haiku
+        return s
+    }
     if let m = model, !m.isEmpty {
-        s[ENV_MODEL] = m
         s[ENV_SMALL] = m
         s[ENV_SONNET] = m
         s[ENV_OPUS] = m
@@ -130,11 +146,11 @@ func mcpExtraEnv() -> [String: String] {
 }
 
 /// Real context window of a model as the backend reports it (/v1/models meta.n_ctx).
-/// oMLX: the smallest window over the main model and the three tier models, because
-/// CLAUDE_CODE_MAX_CONTEXT_TOKENS applies to every tier of the session.
-func modelWindow(_ b: Backend, _ model: String?) -> Int? {
+/// oMLX: the smallest window over the main model and the three tier models (`tierModels`),
+/// because CLAUDE_CODE_MAX_CONTEXT_TOKENS applies to every tier of the session.
+func modelWindow(_ b: Backend, _ model: String?, tierModels: [String] = []) -> Int? {
     if b.kind == .omlx {
-        let ids = [model].compactMap { $0 } + (readOMLXSettings()?.tierModels ?? [])
+        let ids = [model].compactMap { $0 } + tierModels
         return ids.compactMap { id in b.models.first { $0.id == id }?.ctx }.min()
     }
     if let m = model, let hit = b.models.first(where: { $0.id == m || $0.aliases.contains(m) }), let c = hit.ctx {
@@ -169,20 +185,44 @@ func userStatusLineCommand() -> String? {
     return cmd
 }
 
-/// The policy that a session on this backend should run under.
-func policyFor(_ kind: BackendKind, model: String? = nil) -> ContextPolicy {
+/// The policy that a session on this backend should run under. `omlx` carries the
+/// session's tier models; without it the tiers of oMLX's settings.json are used.
+func policyFor(_ kind: BackendKind, model: String? = nil, omlx: OMLXSessionModels? = nil) -> ContextPolicy {
     let cfg = Store.load()
     let ov = cfg.policyFor?[kind.rawValue] ?? BackendPolicy()
     guard kind != .official && kind != .console && kind != .hybrid else {
         return derivePolicy(kind: kind, model: model, modelWindow: nil, residency: nil, ov: ov)
     }
     let b = backendFor(kind) ?? Backend(kind: kind, title: "?")
+    if kind == .omlx {
+        return omlxPolicy(b, model: model, omlx: omlx, ov: ov)
+    }
     let sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
     let res = (kind == .strata) ? Watch.residency() : nil
     let uc = userCompact(model: sel)
     return derivePolicy(kind: kind, model: sel, modelWindow: modelWindow(b, sel),
                         residency: res, ov: ov, base: b.base, userWindow: uc.window,
                         autoCompactEnabled: uc.enabled)
+}
+
+/// oMLX's tiers are not stored in `Store` (decision Q1), so the model and the tiers come
+/// from `omlx` or from oMLX's settings.json, never from `cfg.modelFor`.
+private func omlxPolicy(_ b: Backend, model: String?, omlx: OMLXSessionModels?,
+                        ov: BackendPolicy) -> ContextPolicy {
+    let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model, overrides: [:], backend: b))
+    let sel = models?.main ?? model ?? b.model
+    let tierIds = models.map { [$0.tiers.opus, $0.tiers.sonnet, $0.tiers.haiku] }
+        ?? (readOMLXSettings()?.tierModels ?? [])
+    let window = modelWindow(b, sel, tierModels: tierIds)
+    let res = b.base.map { omlxResidency(base: $0, maxContext: window) }
+    let uc = userCompact(model: sel)
+    var p = derivePolicy(kind: .omlx, model: sel, modelWindow: window, residency: res, ov: ov,
+                         base: b.base, userWindow: uc.window, autoCompactEnabled: uc.enabled)
+    // The three limits of oMLX's inputs (docs/04 4.3.5).
+    p.warnings.append(PolicyWarning(level: .info, text: T("policy.omlx.capmoment")))
+    p.warnings.append(PolicyWarning(level: .info, text: T("policy.omlx.avgprefill")))
+    p.warnings.append(PolicyWarning(level: .info, text: T("policy.omlx.capassumed")))
+    return p
 }
 
 // MARK: - switching
@@ -349,12 +389,22 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
 
 // MARK: - session launcher profile file
 
+/// Variables `omlx-cli launch claude` sets that only the oMLX session profile carries
+/// (docs/04 4.3.6). They are not in MANAGED_KEYS, so the global switch leaves them alone.
+private let OMLX_PROFILE_ENV: [String: String] = [
+    "API_TIMEOUT_MS": "3000000",
+    "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
+]
+
 /// Writes ~/.claude/profiles/<kind>.json, a full Claude Code settings file:
 /// env block + the context policy (autoCompactWindow / window env) + the resident
 /// token status line. Returns (path, command, policy).
-func writeProfileFile(kind: BackendKind, model: String?,
-                      statusLine: Bool? = nil) -> (path: String, command: String, policy: ContextPolicy)? {
-    guard kind == .console || kind == .hybrid || kind == .lmstudio || kind == .strata || kind == .custom else { return nil }
+/// `omlx` carries the tier models resolved by the caller; without it the tiers of oMLX's
+/// settings.json are used, and an unknown tier model stops the write.
+func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil,
+                      omlx: OMLXSessionModels? = nil) -> (path: String, command: String, policy: ContextPolicy)? {
+    guard kind == .console || kind == .hybrid || kind == .lmstudio || kind == .strata || kind == .custom
+            || kind == .omlx else { return nil }
     let cfg = Store.load()
     guard let b = backendFor(kind), b.serving, let base = b.base else { return nil }
     let ov = cfg.policyFor?[kind.rawValue] ?? BackendPolicy()
@@ -365,6 +415,7 @@ func writeProfileFile(kind: BackendKind, model: String?,
     var doc: [String: Any]
     let pol: ContextPolicy
     var extraFlags = ""
+    var tiers: TierModels? = nil
     if kind == .console {
         sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["console"])
         pol = policyFor(.console, model: sel)
@@ -394,6 +445,22 @@ func writeProfileFile(kind: BackendKind, model: String?,
         ]
         guard jsonWrite(mcpPath, mcpDoc, fileMode: 0o600) else { return nil }
         extraFlags = " --mcp-config \"\(mcpPath)\""
+    } else if kind == .omlx {
+        guard let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model,
+                                                                  overrides: [:], backend: b)) else { return nil }
+        sel = models.main
+        tiers = models.tiers
+        pol = policyFor(.omlx, omlx: models)
+        // No ANTHROPIC_AUTH_TOKEN: the key is read at each request by `backend-key omlx`.
+        var set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
+        for (k, v) in policyEnv(pol) { set[k] = v }
+        for (k, v) in OMLX_PROFILE_ENV { set[k] = v }
+        doc = ["env": set,
+               "apiKeyHelper": managedApiKeyHelperCommand(for: .omlx),
+               "permissions": ["deny": ["LSP"]],
+               "useAutoModeDuringPlan": false]
+        let st = policySettings(pol, statusLineCommand: cmd)
+        for (k, v) in st { doc[k] = v }
     } else {
         sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
         var set = envSet(base: base, token: b.token, model: sel)
@@ -403,7 +470,7 @@ func writeProfileFile(kind: BackendKind, model: String?,
         let st = policySettings(pol, statusLineCommand: cmd)
         for (k, v) in st { doc[k] = v }
     }
-    doc["_ccswitch"] = [
+    var meta: [String: Any] = [
         "kind": kind.rawValue, "model": sel ?? "",
         "compact_window": pol.compactWindow ?? 0,
         "model_window": pol.modelWindow ?? 0,
@@ -412,7 +479,11 @@ func writeProfileFile(kind: BackendKind, model: String?,
         "sessions": pol.sessions,
         "reason": pol.windowReason,
         "written": ISO8601DateFormatter().string(from: Date())
-    ] as [String: Any]
+    ]
+    if let t = tiers {
+        meta["tiers"] = ["source": "omlx:claude_code", "opus": t.opus, "sonnet": t.sonnet, "haiku": t.haiku]
+    }
+    doc["_ccswitch"] = meta
 
     ensureDir(Paths.profiles)
     let path = Paths.profiles + "/" + kind.rawValue + ".json"

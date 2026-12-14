@@ -236,10 +236,28 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "profile":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: profile console|hybrid|lmstudio|strata|custom [--model id] [--statusline|--no-statusline]"); return 2
+            print("usage: profile console|hybrid|lmstudio|strata|custom|omlx [--model id] [--statusline|--no-statusline]\n"
+                  + "       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]"); return 2
         }
         let line: Bool? = args.contains("--no-statusline") ? false : (args.contains("--statusline") ? true : nil)
-        if let p = writeProfileFile(kind: kind, model: opt("--model"), statusLine: line) {
+        // oMLX tiers are checked before anything is written: an unknown model stops here.
+        var omlx: OMLXSessionModels? = nil
+        if kind == .omlx {
+            guard let tier = OMLXTier(rawValue: opt("--tier") ?? "opus") else {
+                print("bad --tier: \(opt("--tier") ?? "") (opus|sonnet|haiku)"); return 2
+            }
+            guard let b = backendFor(.omlx), b.serving else { print("cannot write profile (backend not serving?)"); return 1 }
+            var overrides: [OMLXTier: String] = [:]
+            for t in OMLXTier.allCases { overrides[t] = opt("--" + t.rawValue) }
+            do {
+                omlx = try resolveOMLXSessionModels(tier: tier, model: opt("--model"), overrides: overrides, backend: b)
+            } catch let e as OMLXModelFailure {
+                print(e.message); return 1
+            } catch {
+                print("\(error)"); return 1
+            }
+        }
+        if let p = writeProfileFile(kind: kind, model: opt("--model"), statusLine: line, omlx: omlx) {
             print(p.path)
             print(p.command)
             print("  " + policyLine(p.policy) + "  (" + p.policy.windowReason + ")")
