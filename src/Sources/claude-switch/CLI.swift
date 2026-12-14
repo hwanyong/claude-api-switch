@@ -55,7 +55,7 @@ func cliMain(_ args: [String]) -> Int32 {
         return 0
 
     case "list":
-        var kinds = ["official", "console", "hybrid", "lmstudio", "strata"]
+        var kinds = ["official", "console", "hybrid", "lmstudio", "strata", "omlx"]
         if Store.load().custom?.base.isEmpty == false { kinds.append("custom") }
         for k in kinds { print(k) }
         return 0
@@ -199,7 +199,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "models":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: models console|hybrid|lmstudio|strata|custom"); return 2
+            print("usage: models console|hybrid|lmstudio|strata|custom|omlx"); return 2
         }
         guard let b = backendFor(kind), b.serving else { print("not serving"); return 1 }
         for m in b.models {
@@ -211,7 +211,7 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "check":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
-            print("usage: check official|console|hybrid|lmstudio|strata|custom"); return 2
+            print("usage: check official|console|hybrid|lmstudio|strata|custom|omlx"); return 2
         }
         if kind == .official {
             let kc = runProcess("/usr/bin/security",

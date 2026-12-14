@@ -16,6 +16,7 @@ func gatherStatus() -> StatusInfo {
     var st = StatusInfo()
     let lm = discoverLMStudio(cfg: cfg)
     let str = discoverStrata()
+    let omx = discoverOMLX()
 
     var official = Backend(kind: .official, title: T("menu.official"), present: true)
     let kc = runProcess("/usr/bin/security",
@@ -28,7 +29,7 @@ func gatherStatus() -> StatusInfo {
     let cus = discoverCustom(cfg: cfg)
     let con = discoverConsole(cfg: cfg)
     let hyb = discoverHybrid(cfg: cfg, consoleBackend: con)
-    st.backends = [official, con, hyb, lm, str, cus]
+    st.backends = [official, con, hyb, lm, str, omx, cus]
 
     let conOverrideBase = Paths.consoleBaseOverride.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
     if let base = env[ENV_BASE] {
@@ -82,6 +83,7 @@ func backendFor(_ kind: BackendKind) -> Backend? {
     case .lmstudio: return discoverLMStudio(cfg: cfg)
     case .strata:   return discoverStrata()
     case .custom:   return discoverCustom(cfg: cfg)
+    case .omlx:     return discoverOMLX()
     default:        return nil
     }
 }
@@ -112,7 +114,13 @@ func mcpExtraEnv() -> [String: String] {
 }
 
 /// Real context window of a model as the backend reports it (/v1/models meta.n_ctx).
+/// oMLX: the smallest window over the main model and the three tier models, because
+/// CLAUDE_CODE_MAX_CONTEXT_TOKENS applies to every tier of the session.
 func modelWindow(_ b: Backend, _ model: String?) -> Int? {
+    if b.kind == .omlx {
+        let ids = [model].compactMap { $0 } + (readOMLXSettings()?.tierModels ?? [])
+        return ids.compactMap { id in b.models.first { $0.id == id }?.ctx }.min()
+    }
     if let m = model, let hit = b.models.first(where: { $0.id == m || $0.aliases.contains(m) }), let c = hit.ctx {
         return c
     }
@@ -416,9 +424,11 @@ func checkBackend(_ kind: BackendKind) -> SwitchResult {
     for m in b.models where tried.count < 4 {
         if !tried.contains(m.id) { tried.append(m.id) }
     }
+    // oMLX's key is not kept in Backend; it is read where the request is made.
+    let token = kind == .omlx ? readOMLXSettings()?.key : b.token
     var last: (ok: Bool, status: Int, error: String?) = (false, 0, "no models")
     for m in tried {
-        last = probeMessages(base: base, token: b.token, model: m, timeout: 12)
+        last = probeMessages(base: base, token: token, model: m, timeout: 12)
         if last.ok {
             return SwitchResult(ok: true, message: "\(b.title): OK (HTTP 200) model=\(m)")
         }

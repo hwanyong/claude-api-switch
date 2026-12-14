@@ -25,7 +25,7 @@ let MANAGED_KEYS = [ENV_BASE, ENV_TOKEN, ENV_MODEL, ENV_SMALL, ENV_SONNET,
 // MARK: - Model types
 
 enum BackendKind: String, Codable {
-    case official, console, hybrid, lmstudio, strata, custom, unknown
+    case official, console, hybrid, lmstudio, strata, custom, omlx, unknown
 }
 
 struct ModelInfo {
@@ -76,6 +76,11 @@ enum Paths {
     static let strataInstances = home + "/.strata/data/native-instances"
     static let lmServerConfig = home + "/.lmstudio/.internal/http-server-config.json"
     static let lmsBin = home + "/.lmstudio/bin/lms"
+    // oMLX owns its own files; CLAUDE_SWITCH_OMLX_HOME points a run at a copy of them.
+    static let omlxHomeOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_OMLX_HOME"]
+    static var omlxHome: String { omlxHomeOverride ?? home + "/.omlx" }
+    static var omlxSettings: String { omlxHome + "/settings.json" }
+    static let omlxApp = "/Applications/oMLX.app"
     static let consoleBaseOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_CONSOLE_BASE"]
     static var consoleBase: String { consoleBaseOverride ?? "https://api.anthropic.com" }
     static let keychainFileOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_KEYCHAIN_FILE"]
@@ -341,6 +346,7 @@ let STRINGS: [String: (String, String)] = [
     "menu.lmstudio": ("LM Studio (Bionic)", "LM Studio (Bionic)"),
     "menu.strata": ("Strata", "Strata"),
     "menu.custom": ("Custom endpoint", "커스텀 엔드포인트"),
+    "menu.omlx": ("oMLX", "oMLX"),
     "menu.custom.set": ("Set custom endpoint…", "커스텀 엔드포인트 설정…"),
     "menu.custom.clear": ("Remove custom endpoint", "커스텀 엔드포인트 삭제"),
     "menu.models": ("Model", "모델"),
@@ -362,6 +368,10 @@ let STRINGS: [String: (String, String)] = [
     "state.newsession": ("Applies to NEW claude sessions", "새로 시작하는 세션부터 적용됩니다"),
     "note.strata.down": ("Strata is not serving. Start the app and load a model.",
                          "Strata가 서빙 중이 아닙니다. 앱을 실행하고 모델을 불러오세요."),
+    "note.omlx.down": ("oMLX does not answer GET /health.",
+                       "oMLX 가 GET /health 에 응답하지 않습니다."),
+    "note.omlx.nokey": ("No auth.api_key in the oMLX settings.json.",
+                        "oMLX settings.json 에 auth.api_key 가 없습니다."),
     "note.lm.startfail": ("Could not start LM Studio server.", "LM Studio 서버를 시작하지 못했습니다."),
     "note.custom.down": ("Custom endpoint does not answer GET /v1/models.",
                          "커스텀 엔드포인트가 GET /v1/models 에 응답하지 않습니다."),

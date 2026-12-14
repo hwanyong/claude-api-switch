@@ -125,7 +125,7 @@ func isLoopbackBase(_ base: String?) -> Bool {
 /// does not; a declared endpoint only does when it is served on this machine.
 func isLocalKind(_ k: BackendKind, base: String? = nil) -> Bool {
     switch k {
-    case .strata, .lmstudio: return true
+    case .strata, .lmstudio, .omlx: return true
     case .custom: return isLoopbackBase(base)
     default: return false
     }
@@ -139,6 +139,7 @@ func kindTitle(_ k: BackendKind) -> String {
     case .console: return T("menu.console")
     case .hybrid: return T("menu.hybrid")
     case .custom: return T("menu.custom")
+    case .omlx: return T("menu.omlx")
     default: return k.rawValue
     }
 }

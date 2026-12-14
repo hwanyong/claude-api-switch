@@ -103,3 +103,25 @@ func probeMessages(base: String, token: String?, model: String?, timeout: TimeIn
     let msg = String(data: r.data.prefix(300), encoding: .utf8) ?? ""
     return (false, r.status, (r.error ?? "http \(r.status)") + (msg.isEmpty ? "" : ": \(msg)"))
 }
+
+/// GET /v1/models/status on oMLX. Only chat models are kept: `model_type` llm or vlm,
+/// `is_hidden` false. `ctx` is the configured `max_context_window`, which /v1/models does
+/// not report; that list also carries the `claude-*` aliases and non-chat entries.
+func fetchOMLXModelStatus(base: String, token: String,
+                          timeout: TimeInterval = 3) -> (status: Int, models: [ModelInfo], error: String?) {
+    let r = httpRequest(base + "/v1/models/status",
+                        headers: ["Authorization": "Bearer \(token)"], timeout: timeout)
+    guard r.status == 200 else { return (r.status, [], r.error ?? "http \(r.status)") }
+    guard let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any],
+          let arr = obj["models"] as? [[String: Any]] else {
+        return (r.status, [], "/v1/models/status: no models array")
+    }
+    let chatTypes: Set<String> = ["llm", "vlm"]
+    let models = arr.compactMap { m -> ModelInfo? in
+        guard let id = m["id"] as? String,
+              let type = m["model_type"] as? String, chatTypes.contains(type),
+              (m["is_hidden"] as? Bool) != true else { return nil }
+        return ModelInfo(id: id, ctx: m["max_context_window"] as? Int)
+    }
+    return (200, models, nil)
+}

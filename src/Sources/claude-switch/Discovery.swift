@@ -103,6 +103,83 @@ func discoverCustom(cfg: StoreConfig) -> Backend {
     return b
 }
 
+// MARK: - oMLX discovery (~/.omlx/settings.json is the source; oMLX owns every value)
+
+struct OMLXSettings {
+    var base: String
+    var key: String?
+    var mode: String?
+    var opusModel: String?
+    var sonnetModel: String?
+    var haikuModel: String?
+
+    var tierModels: [String] {
+        [opusModel, sonnetModel, haikuModel].compactMap { $0 }.filter { !$0.isEmpty }
+    }
+}
+
+/// Address a client connects to, by the rule of `omlx-cli launch`: the first address of a
+/// comma-separated bind list; 127.0.0.1 when that is empty or a wildcard, or TLS is on.
+private func omlxConnectBase(host: String?, port: Int, tlsEnabled: Bool) -> String {
+    let first = (host ?? "").split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+    let wildcard = first.isEmpty || first == "0.0.0.0" || first == "::"
+    let connect = (tlsEnabled || wildcard) ? "127.0.0.1" : first
+    let bracketed = (connect.contains(":") && !connect.hasPrefix("[")) ? "[\(connect)]" : connect
+    return "http://\(bracketed):\(port)"
+}
+
+/// Reads oMLX's settings.json at each use (decision Q1: no copy is stored). A read that
+/// does not parse is tried once more, since oMLX replaces the file when it saves.
+func readOMLXSettings() -> OMLXSettings? {
+    let path = Paths.omlxSettings
+    guard let obj = (jsonRead(path) ?? jsonRead(path)) as? [String: Any] else { return nil }
+    let server = obj["server"] as? [String: Any] ?? [:]
+    let tls = obj["tls"] as? [String: Any] ?? [:]
+    let auth = obj["auth"] as? [String: Any] ?? [:]
+    let cc = obj["claude_code"] as? [String: Any] ?? [:]
+    return OMLXSettings(
+        base: omlxConnectBase(host: server["host"] as? String,
+                              port: server["port"] as? Int ?? 8000,
+                              tlsEnabled: tls["enabled"] as? Bool ?? false),
+        key: auth["api_key"] as? String,
+        mode: cc["mode"] as? String,
+        opusModel: cc["opus_model"] as? String,
+        sonnetModel: cc["sonnet_model"] as? String,
+        haikuModel: cc["haiku_model"] as? String)
+}
+
+/// `serving` needs both GET /health (no key) and GET /v1/models/status with the key.
+/// The key is not kept in `Backend`: callers that send a request read it again.
+func discoverOMLX() -> Backend {
+    var b = Backend(kind: .omlx, title: T("menu.omlx"))
+    let fm = FileManager.default
+    b.present = fm.fileExists(atPath: Paths.omlxSettings) || fm.fileExists(atPath: Paths.omlxApp)
+    guard b.present else { return b }
+    let s = readOMLXSettings()
+    let base = s?.base ?? "http://127.0.0.1:8000"
+    b.base = base
+    if let mode = s?.mode, mode != "local" { b.notes.append("claude_code.mode \(mode)") }
+
+    guard httpRequest(base + "/health", timeout: 2).status == 200 else {
+        b.notes.append(T("note.omlx.down"))
+        return b
+    }
+    guard let key = s?.key, !key.isEmpty else {
+        b.notes.append(T("note.omlx.nokey"))
+        return b
+    }
+    let r = fetchOMLXModelStatus(base: base, token: key)
+    guard r.status == 200 else {
+        b.notes.append(r.status == 401 ? "401" : (r.error ?? "http \(r.status)"))
+        return b
+    }
+    b.serving = true
+    b.models = r.models
+    b.model = s?.opusModel.flatMap { $0.isEmpty ? nil : $0 } ?? r.models.first?.id
+    return b
+}
+
 // MARK: - Console API key discovery (Keychain + GET /v1/models with TTL cache)
 
 private struct ConsoleCacheEntry {
