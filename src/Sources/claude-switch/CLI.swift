@@ -69,7 +69,7 @@ func cliMain(_ args: [String]) -> Int32 {
         // Claude Code sends this command's stdout as the key, so stdout carries the key or
         // nothing. The usage line goes to stderr.
         guard rest.count == 1, let kind = BackendKind(rawValue: rest[0]) else {
-            FileHandle.standardError.write(Data("usage: \(BACKEND_KEY_HELPER_ARG) omlx\n".utf8))
+            FileHandle.standardError.write(Data("usage: \(BACKEND_KEY_HELPER_ARG) omlx|strata|custom\n".utf8))
             return 2
         }
         guard let k = backendKey(kind) else { return 1 }

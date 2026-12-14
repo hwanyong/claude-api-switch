@@ -430,11 +430,19 @@ private func prepareCommand(kind: BackendKind, tool: SessionTool, mode: SessionM
 }
 
 /// Where the session's key comes from (4.5.3 `secret`). Never the key itself (decision Q3).
+/// Read from the written profile: a managed `backend-key <kind>` apiKeyHelper is resolved at
+/// run time; a token in env that is a key (`holdsSecret`) was resolved at write time; a
+/// placeholder token, or no credential, is no key at all.
 private func secretJSON(_ c: PreparedCommand) -> [String: Any] {
     let kind = c.profile.request.kind
-    if kind == .omlx {
-        let by = c.tool == .claude ? "apiKeyHelper" : "model_providers.\(c.profile.codexName ?? "").auth"
-        return ["in_output": false, "resolved_at": "run time", "by": by,
+    if c.tool == .codex {
+        return ["in_output": false, "resolved_at": "run time",
+                "by": "model_providers.\(c.profile.codexName ?? "").auth",
+                "helper": [selfExe(), BACKEND_KEY_HELPER_ARG, kind.rawValue]]
+    }
+    let doc = jsonRead(c.profile.path) as? [String: Any]
+    if isManagedApiKeyHelper(doc?["apiKeyHelper"]) {
+        return ["in_output": false, "resolved_at": "run time", "by": "apiKeyHelper",
                 "helper": [selfExe(), BACKEND_KEY_HELPER_ARG, kind.rawValue]]
     }
     if holdsSecret(c) {
@@ -443,13 +451,15 @@ private func secretJSON(_ c: PreparedCommand) -> [String: Any] {
     return ["in_output": false, "resolved_at": NSNull(), "by": NSNull(), "helper": NSNull()]
 }
 
-/// `strata` and `custom` profiles hold the endpoint token until card C8 (4.5.3).
+/// True when the written Claude Code profile holds a key: a non-empty `ANTHROPIC_AUTH_TOKEN`
+/// other than the kind's placeholder. After card C8 that is only an lmstudio token the user
+/// stored; strata and custom keys are read by `backend-key` (`sessionCredential`).
 private func holdsSecret(_ c: PreparedCommand) -> Bool {
-    let kind = c.profile.request.kind
-    guard c.tool == .claude, kind == .strata || kind == .custom else { return false }
+    guard c.tool == .claude else { return false }
     let doc = jsonRead(c.profile.path) as? [String: Any]
     let env = doc?["env"] as? [String: Any]
-    return (env?[ENV_TOKEN] as? String)?.isEmpty == false
+    guard let token = env?[ENV_TOKEN] as? String, !token.isEmpty else { return false }
+    return token != placeholderToken(for: c.profile.request.kind)
 }
 
 private func commandJSON(_ c: PreparedCommand) -> [String: Any] {

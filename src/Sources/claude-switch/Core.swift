@@ -80,7 +80,9 @@ enum Paths {
     static var configFile: String { appSupport + "/config.json" }
     static var logFile: String { appSupport + "/switch.jsonl" }
     static var lockFile: String { claudeDir + "/.ccswitch.lock" }
-    static let strataInstances = home + "/.strata/data/native-instances"
+    // Strata owns its instance files; CLAUDE_SWITCH_STRATA_INSTANCES points a run at a folder of copies.
+    static let strataInstancesOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_STRATA_INSTANCES"]
+    static var strataInstances: String { strataInstancesOverride ?? home + "/.strata/data/native-instances" }
     static let lmServerConfig = home + "/.lmstudio/.internal/http-server-config.json"
     static let lmsBin = home + "/.lmstudio/bin/lms"
     // oMLX owns its own files; CLAUDE_SWITCH_OMLX_HOME points a run at a copy of them.
@@ -476,7 +478,7 @@ let STRINGS: [String: (String, String)] = [
                                        store Console API key in macOS Keychain
       console show | console clear     print status / remove Console API key
       keychain-key                     (claude apiKeyHelper: print Keychain key)
-      backend-key omlx                 (claude apiKeyHelper: print the oMLX key from its settings.json)
+      backend-key omlx|strata|custom   (claude apiKeyHelper: print that backend's key from its own file)
       mcp-server                       (claude stdio MCP server for hybrid mode)
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        declare one Anthropic-compatible endpoint
@@ -515,7 +517,7 @@ let STRINGS: [String: (String, String)] = [
                                        콘솔 API 키를 macOS 키체인에 저장
       console show | console clear     콘솔 API 키 상태 출력 / 삭제
       keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
-      backend-key omlx                 (claude apiKeyHelper: oMLX settings.json 의 키 출력)
+      backend-key omlx|strata|custom   (claude apiKeyHelper: 그 백엔드 파일의 키 출력)
       mcp-server                       (하이브리드 모드용 stdio MCP 서버)
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        Anthropic 호환 엔드포인트 하나 선언

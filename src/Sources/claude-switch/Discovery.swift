@@ -43,6 +43,20 @@ func strataInstances() -> [StrataInstance] {
     return out.sorted { $0.port < $1.port }
 }
 
+/// Key printed by `backend-key strata`: the `api_key` of the first instance file, in port
+/// order, that holds one. Reads the instance files only, so Claude Code's apiKeyHelper call
+/// sends no request. Nil when no instance file holds a key.
+func strataKey() -> String? {
+    strataInstances().first { !$0.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.apiKey
+}
+
+/// A token that is not a key, sent to a backend that has none. LM Studio's server accepts any
+/// value; a session on a keyless strata or custom backend gets it so that Claude Code sends this
+/// and no credential of another source (a global apiKeyHelper, the subscription login).
+func placeholderToken(for kind: BackendKind) -> String {
+    kind.rawValue
+}
+
 /// Residency numbers for the running engine (log tail + engine args).
 func strataResidency() -> Residency? {
     guard let inst = strataInstances().first, let log = inst.logPath else { return nil }
@@ -420,7 +434,7 @@ func discoverLMStudio(cfg: StoreConfig) -> Backend {
     if let p = lmConfigPort(), !ports.contains(p) { ports.append(p) }
     if !ports.contains(1234) { ports.append(1234) }
 
-    let token = (cfg.lmstudioToken?.isEmpty == false) ? cfg.lmstudioToken : "lmstudio"
+    let token = (cfg.lmstudioToken?.isEmpty == false) ? cfg.lmstudioToken : placeholderToken(for: .lmstudio)
     for port in ports {
         let base = "http://127.0.0.1:\(port)"
         let r = fetchModels(base: base, token: token)
@@ -443,10 +457,10 @@ func startLMStudioServer(waitSeconds: TimeInterval = 25) -> Bool {
     let deadline = Date().addingTimeInterval(waitSeconds)
     while Date() < deadline {
         if let port = lmStatusPort() {
-            if fetchModels(base: "http://127.0.0.1:\(port)", token: "lmstudio").ok { return true }
+            if fetchModels(base: "http://127.0.0.1:\(port)", token: placeholderToken(for: .lmstudio)).ok { return true }
         }
         for p in [lmConfigPort(), 1234] {
-            if let p = p, fetchModels(base: "http://127.0.0.1:\(p)", token: "lmstudio").ok { return true }
+            if let p = p, fetchModels(base: "http://127.0.0.1:\(p)", token: placeholderToken(for: .lmstudio)).ok { return true }
         }
         Thread.sleep(forTimeInterval: 1.0)
     }

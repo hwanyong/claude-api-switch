@@ -126,15 +126,40 @@ func sessionProfileEnv(_ set: [String: String]) -> [String: String] {
     return env
 }
 
-/// apiKeyHelper of a session profile. Console and oMLX read their key through the managed
-/// helper; every other kind writes "", because a profile without the key inherits the global
-/// apiKeyHelper (after `switch console` that sends the Console key to the session's server,
-/// and a hybrid session pays with it instead of the subscription). Card k26 ran Claude Code
-/// 2.1.346: "" sent no x-api-key, the same as no helper anywhere.
-func sessionProfileApiKeyHelper(for kind: BackendKind) -> String {
+/// How a Claude Code session on a backend is given its key: the managed apiKeyHelper, read at
+/// each call, or a token written in env. Never both, and never a key in env (docs/04 decision Q3).
+struct SessionCredential {
+    /// Managed apiKeyHelper command, or nil for none.
+    let apiKeyHelper: String?
+    /// `ANTHROPIC_AUTH_TOKEN` value, or nil for none.
+    let token: String?
+}
+
+/// The one place that decides a session's credential, for the session profile and for the
+/// global switch. `discoveredToken` is the key the backend's discovery used (`Backend.token`).
+/// - console, omlx: the managed helper.
+/// - strata, custom with a key: the managed helper `backend-key <kind>`; the key stays in the
+///   backend's own file (Strata's instance file, claude-switch's config.json).
+/// - strata, custom without a key: the placeholder token, so no credential of another source
+///   is sent to that server (card k26 c8).
+/// - lmstudio: its discovered token, the placeholder unless the user stored one.
+/// - official, hybrid: neither (subscription login).
+/// A session profile writes a nil helper as "": a profile without the key inherits the global
+/// apiKeyHelper (after `switch console` that sends the Console key to the session's server, and
+/// a hybrid session pays with it instead of the subscription). Card k26 ran Claude Code 2.1.346:
+/// "" sent no x-api-key, the same as no helper anywhere.
+func sessionCredential(_ kind: BackendKind, discoveredToken: String?) -> SessionCredential {
+    let hasKey = discoveredToken?.isEmpty == false
     switch kind {
-    case .console, .omlx: return managedApiKeyHelperCommand(for: kind)
-    default: return ""
+    case .console, .omlx:
+        return SessionCredential(apiKeyHelper: managedApiKeyHelperCommand(for: kind), token: nil)
+    case .strata, .custom:
+        guard hasKey else { return SessionCredential(apiKeyHelper: nil, token: placeholderToken(for: kind)) }
+        return SessionCredential(apiKeyHelper: managedApiKeyHelperCommand(for: kind), token: nil)
+    case .lmstudio:
+        return SessionCredential(apiKeyHelper: nil, token: hasKey ? discoveredToken : placeholderToken(for: kind))
+    default:
+        return SessionCredential(apiKeyHelper: nil, token: nil)
     }
 }
 
@@ -193,16 +218,19 @@ func managedApiKeyHelperCommand(for kind: BackendKind = .console) -> String {
 }
 
 /// Key printed by `backend-key <kind>`. Nil when the kind has no key source in claude-switch
-/// or the source holds no key. oMLX: `auth.api_key` of `~/.omlx/settings.json` (docs/04 4.3.3).
+/// or the source holds no key. Each source is a local file, read at each call (docs/04 4.3.3):
+/// oMLX `auth.api_key` of `~/.omlx/settings.json`, Strata `api_key` of its instance file
+/// (`strataKey`), custom the token declared with `custom set` (claude-switch's config.json).
 func backendKey(_ kind: BackendKind) -> String? {
+    let key: String?
     switch kind {
-    case .omlx:
-        guard let k = readOMLXSettings()?.key,
-              !k.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return k
-    default:
-        return nil
+    case .omlx: key = readOMLXSettings()?.key
+    case .strata: key = strataKey()
+    case .custom: key = Store.load().custom?.token
+    default: key = nil
     }
+    guard let k = key, !k.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return k
 }
 
 func mcpExtraEnv() -> [String: String] {
@@ -429,15 +457,21 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
             note = "  ⚠ ctx \(ctx) < 25k"
         }
         let pol = policyFor(kind, model: sel)
+        let cred = sessionCredential(kind, discoveredToken: b.token)
         do {
-            var set = envSet(base: base, token: b.token, model: sel)
+            var set = envSet(base: base, token: cred.token, model: sel)
             for (k, v) in policyEnv(pol) { set[k] = v }
-            let bk = try ed.apply(set: set, remove: [ENV_APIKEY],
-                                  clearManagedApiKeyHelper: true, tag: "to-\(kind.rawValue)")
+            // A token another backend left in settings.json is removed when this kind writes
+            // none: it would take precedence over the managed helper (docs/04 4.3.3).
+            let rem = set[ENV_TOKEN] == nil ? [ENV_APIKEY, ENV_TOKEN] : [ENV_APIKEY]
+            let bk = try ed.apply(set: set, remove: rem,
+                                  setApiKeyHelper: cred.apiKeyHelper,
+                                  clearManagedApiKeyHelper: cred.apiKeyHelper == nil,
+                                  tag: "to-\(kind.rawValue)")
             try? ed.setManagedMcpServer(enabled: false, command: selfExe())
             if let m = sel { Store.setModel(kind: kind.rawValue, model: m) }
             logEvent("switch.ok", ["to": kind.rawValue, "base": base, "model": sel ?? "",
-                                   "token": b.token ?? "", "backup": bk ?? ""])
+                                   "token": cred.token ?? "", "backup": bk ?? ""])
             var w = ""
             if let worst = pol.warnings.first(where: { $0.level == .danger }) ?? pol.warnings.first {
                 w = "\n⚠ " + worst.text
@@ -598,7 +632,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         for (k, v) in st { doc[k] = v }
     } else {
         sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
-        set = envSet(base: base, token: b.token, model: sel)
+        set = envSet(base: base, token: sessionCredential(kind, discoveredToken: b.token).token, model: sel)
         pol = policyFor(kind, model: sel, source: src)
         for (k, v) in policyEnv(pol) { set[k] = v }
         doc = [:]
@@ -606,7 +640,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         for (k, v) in st { doc[k] = v }
     }
     doc["env"] = sessionProfileEnv(set)
-    doc["apiKeyHelper"] = sessionProfileApiKeyHelper(for: kind)
+    doc["apiKeyHelper"] = sessionCredential(kind, discoveredToken: b.token).apiKeyHelper ?? ""
     var meta: [String: Any] = [
         "kind": kind.rawValue, "model": sel ?? "",
         "compact_window": pol.compactWindow ?? 0,
@@ -624,7 +658,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
 
     ensureDir(Paths.profiles)
     let path = Paths.profiles + "/" + kind.rawValue + ".json"
-    // The profile holds the endpoint key: owner-only from the first byte.
+    // Owner-only from the first byte: an lmstudio profile holds the token the user stored.
     guard jsonWrite(path, doc, fileMode: 0o600) else { return nil }
     logEvent("profile.write", ["kind": kind.rawValue, "model": sel ?? "",
                                "compact_window": pol.compactWindow ?? 0,
