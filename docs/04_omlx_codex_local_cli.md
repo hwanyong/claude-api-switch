@@ -1,6 +1,6 @@
 # 4. oMLX backend, Codex sessions, and the `local` CLI for agents
 
-Status: draft of 2026-12-14 (card k15). Section 4.9 lists the decisions that are still open.
+Status: design decided on 2026-12-14 (card k15). Section 4.9 records the five decisions.
 Nothing in this document is implemented yet. Section 4.8 splits the work into cards.
 
 Request (2026-12-14): apply the two oMLX integrations (Claude Code and Codex) to claude-switch,
@@ -87,7 +87,7 @@ point claude-switch at a directory with a wrong port or a wrong key and show the
 
 ### 4.3.2 Tier models
 
-Recommended (open decision Q1): oMLX is the single owner. claude-switch reads
+Decided (Q1): oMLX is the single owner. claude-switch reads
 `claude_code.opus_model`, `sonnet_model` and `haiku_model` from `~/.omlx/settings.json` each time
 it writes a profile or switches. It stores no copy.
 
@@ -294,7 +294,7 @@ route that Claude Code uses is a different one.
 | Strata | not checked: the server is stopped, and this card does not send requests to Strata. `~/.codex/config.toml.bak-20261211-openai-default` holds a `[model_providers.strata]` section with `wire_api = "responses"` at `http://127.0.0.1:47831/v1`, a different port from the instance file's 18500 | not offered |
 | custom | depends on the declared endpoint | not offered |
 
-Recommended (open decision Q4): Codex sessions are offered for `omlx` only. For the other kinds
+Decided (Q4): Codex sessions are offered for `omlx` only. For the other kinds
 `local status` reports `sessions.codex.supported: false` with the reason `not verified`, and
 `local command <kind> --tool codex` exits 72. Each of them becomes available through its own
 card that runs a real Codex turn against it.
@@ -358,7 +358,7 @@ does not implement this path: it would make claude-switch a second writer of
 
 ### 4.5.1 Why a group
 
-Recommended (open decision Q2): four subcommands under one word, `local`.
+Decided (Q2): four subcommands under one word, `local`.
 
 | Existing command | Kept as | Relation to the group |
 | --- | --- | --- |
@@ -595,7 +595,7 @@ is `model_providers.ccswitch-omlx.auth`.
 
 Arguments after `--` are appended to `argv` unchanged.
 
-Key handling (open decision Q3): no form of the output holds a key. For `strata` and `custom`,
+Key handling (Q3): no form of the output holds a key. For `strata` and `custom`,
 whose profiles today hold `ANTHROPIC_AUTH_TOKEN` in a mode-600 file, `files[].holds_secret` is
 `true` until card C8 moves them to `backend-key`.
 
@@ -616,7 +616,7 @@ It starts no server and no application. When the backend is not serving it exits
 `switch` keeps its `--no-autostart` behaviour; an agent calling `local run` gets no window opened
 on the user's screen.)
 
-Whether claude-switch starts sessions at all, or only prints commands, is open decision Q5.
+claude-switch offers both forms (Q5): `local command` prints the command and `local run` starts it.
 
 ### 4.5.5 `local check`
 
@@ -777,14 +777,15 @@ before C6. C7 follows C6. C9 is last.
 | C8 | `profile strata` holds no `ANTHROPIC_AUTH_TOKEN`; a Strata session started from it answers (needs Strata serving) | the instance file renamed: `backend-key strata` exits 1 |
 | C9 | every command line in the README section is pasted and run once | - |
 
-## 4.9 Open decisions
+## 4.9 Decisions
 
-| # | Decision | Recommended |
-| --- | --- | --- |
-| Q1 | Owner of the tier models | oMLX's `claude_code.*`, read at each use; per-call flags only |
-| Q2 | Command names | a `local` group: `status`, `command`, `run`, `check` |
-| Q3 | Key in the command output | never; resolved at run time by `backend-key` |
-| Q4 | Backends offered for Codex | `omlx` only, others after their own verification |
-| Q5 | Does claude-switch start sessions | yes: `local run`, next to `local command` |
+Decided by the user on 2026-12-14 (card k15, answer to comment c3). Each row was the recommended
+option; the options that were not chosen are listed with what they would have cost.
 
-This section is replaced by the answers when they arrive.
+| # | Decision | Chosen | Not chosen |
+| --- | --- | --- | --- |
+| Q1 | Owner of the tier models | oMLX. `~/.omlx/settings.json` `claude_code.*` is read at each use. claude-switch stores no copy; `--opus`, `--sonnet`, `--haiku` apply to one call | storing tiers in `StoreConfig` (a second owner that can differ from oMLX's `claude-*` aliases); oMLX as default with a stored override (two sources to check on every call) |
+| Q2 | Command names | a new group `local` with `status`, `command`, `run`, `check`. The output of the existing commands is unchanged | a group named `agent`; widening `status --json`, `profile` and `check` in place (it would change what present readers of `status --json` get) |
+| Q3 | Key in the command output | never. Output, profile files and environment hold no key; it is read at run time by `backend-key`. Card C8 moves `strata` and `custom` to the same form | a `--with-secret` flag (keys in agent transcripts and logs); `omlx` only (two ways of handling secrets) |
+| Q4 | Backends offered for Codex | `omlx` only. Each other backend is offered after a card that runs a real Codex turn against it | offering any backend whose `POST /v1/responses` route exists; offering all |
+| Q5 | Does claude-switch start sessions | yes. `local command` prints the command, `local run` starts the tool with `execve`. Neither starts a server or an application | `local command` only; `local run` for single-shot mode only |
