@@ -1,0 +1,790 @@
+# 4. oMLX backend, Codex sessions, and the `local` CLI for agents
+
+Status: draft of 2026-12-14 (card k15). Section 4.9 lists the decisions that are still open.
+Nothing in this document is implemented yet. Section 4.8 splits the work into cards.
+
+Request (2026-12-14): apply the two oMLX integrations (Claude Code and Codex) to claude-switch,
+and give external programs a CLI that reports which local AI backends can be used and returns
+the command that starts a session on one of them, so that an AI agent can inspect the local
+backends with shell commands and start a session itself.
+
+## 4.1 Scope
+
+| In scope | Realised as |
+| --- | --- |
+| Claude Code on oMLX | a seventh `BackendKind`, `omlx`, with per-tier models |
+| Codex on oMLX | a Codex profile file `$CODEX_HOME/ccswitch-omlx.config.toml` written by claude-switch |
+| Inventory and state for agents | `claude-switch local status --json` |
+| Session command for agents | `claude-switch local command <kind> --tool claude\|codex` (shell line and JSON) |
+| Starting a session | `claude-switch local run <kind> --tool claude\|codex` |
+| Round trip | `claude-switch local check <kind> --tool api\|claude\|codex` |
+
+Not in scope:
+
+- Claude Desktop. `omlx-cli launch claude_desktop` writes a gateway profile under
+  `~/Library/Application Support/Claude-3p/configLibrary/`. claude-switch does not write there.
+  The `claude-opus` / `claude-sonnet` / `claude-haiku` aliases stay owned by oMLX.
+- The Codex desktop app (`omlx-cli launch codex_app`). See 4.4.4.
+- oMLX's own MCP setting (`~/.omlx/settings.json` `mcp.config_path`, `null` on this Mac). It
+  configures tools that the oMLX server exposes, and neither integration reads it at launch.
+- Starting or stopping the oMLX server, loading or unloading models, changing `~/.omlx/*.json`.
+- An MCP surface for the new commands. The request asks for shell commands.
+
+## 4.2 Facts this design rests on
+
+Read on this Mac on 2026-12-14. oMLX 0.8.6rc1 at `http://127.0.0.1:8000`, Claude Code 2.1.346
+(`/opt/homebrew/bin/claude`), `codex-cli 0.177.4` (`/opt/homebrew/bin/codex`). Paths under
+`/Applications/oMLX.app/Contents/Resources/omlx/` are written without that prefix.
+
+| Fact | Value | How it was read |
+| --- | --- | --- |
+| oMLX serves the Anthropic API | `POST /v1/messages`, streaming, `tool_use`, thinking, `count_tokens` all 200 | k12 result (c4), requests on 2026-12-12 |
+| oMLX serves the OpenAI Responses API | route `POST /v1/responses` exists: an empty JSON body returns 422 | `curl` on 2026-12-14, `server.py` line 8811 |
+| Auth | `Authorization: Bearer` and `x-api-key` both accepted; `GET /v1/models` without a key is 401; `GET /health` needs no key | k12 result, `curl` on 2026-12-14 |
+| Key location | `~/.omlx/settings.json` `auth.api_key` (file mode 600) | key name only, value not read into any output |
+| Tier models | `~/.omlx/settings.json` `claude_code.opus_model` = `Qwen4-35B-A3B-oQ8e-mtp`, `sonnet_model` = `haiku_model` = `Qwen4-35B-A3B-oQ4e-mtp`, `mode` = `local`, `desktop_enabled` = `true` | file read |
+| Model window | `GET /v1/models/status` `max_context_window` = 1,048,576 for both models; `max_tokens` = 32,768 | request, 200 |
+| Memory | `GET /health` `engine_pool.final_ceiling` 32,076,696,344 and `current_model_memory` 23,278,387,485 (both models loaded). The ceiling is recomputed on every poll (`process_memory_enforcer.py` lines 15 to 17); readings between 31.6 GB and 48.4 GB were taken on 2026-12-12 and 2026-12-14 | request, file read |
+| Load | `GET /api/status` `active_requests`, `waiting_requests`; `scheduler.max_concurrent_requests` = 8 in `~/.omlx/settings.json` | request, file read |
+| Speed | `GET /api/status` `avg_prefill_tps` 1022.8, `avg_generation_tps` 16.7 (averages since server start) | request |
+| KV bytes per token | `~/.omlx/logs/server.log` line `KV override 22.73 KB/tok`; no HTTP endpoint reports it | `grep -c "KV override"` = 9 |
+| What `omlx-cli launch claude` sets | see 4.3.6 | `integrations/claude.py`, `cli.py` `launch_command` |
+| What `omlx-cli launch codex` sets | `-c model_provider="omlx"`, `-c model_providers.omlx.name`, `.base_url="http://127.0.0.1:8000/v1"`, `.env_key="OMLX_API_KEY"`, `-c model_catalog_json=~/.codex/omlx-codex-models-<sha256 prefix>.json`, `-m <model>`, env `OMLX_API_KEY`. `~/.codex/config.toml` is not written | `integrations/codex.py` |
+| Codex request with a custom provider | `POST <base_url>/responses` with `Authorization: Bearer <token>` | `codex exec` against a loopback listener, three runs |
+| Codex profile file | `codex -p <name>` layers `$CODEX_HOME/<name>.config.toml` over `config.toml`. A profile file holding `model_provider` and `[model_providers.<id>]` was accepted | same loopback runs |
+| Codex key by command | `[model_providers.<id>.auth]` with `command` and `args`: Codex ran the command and sent its stdout as the Bearer token | same loopback runs |
+| `-c` in Codex 0.177.4 | `codex --help` labels `-c, --config` "Deprecated. Override a legacy configuration key." | `codex --help` |
+| Codex desktop app | `/Applications/Codex.app` and `/Applications/ChatGPT.app` are absent. `codex app` "opens the app installer if missing" | `codex --help` |
+| LM Studio, Strata today | both `present: true`, `serving: false` in `claude-switch status --json` | command run |
+
+The loopback runs used a temporary `CODEX_HOME`, sent nothing to oMLX, and loaded no model. The
+script is not part of the repository; card C5 repeats the measurement against oMLX itself.
+
+## 4.3 Claude Code on oMLX
+
+### 4.3.1 Kind and detection
+
+`BackendKind` gains `omlx`. The CLI and JSON spelling is `omlx`, the menu title is `oMLX`.
+
+| Field of `Backend` | Source |
+| --- | --- |
+| `present` | `~/.omlx/settings.json` exists, or `/Applications/oMLX.app` exists |
+| `base` | `server.host` and `server.port` from `~/.omlx/settings.json`, by the launcher's rule: the first address of a comma-separated list; `127.0.0.1` when the address is empty, `0.0.0.0`, `::`, or TLS is on. Default `http://127.0.0.1:8000` |
+| `serving` | `GET /health` is 200 and `GET /v1/models/status` with the key is 200 |
+| `models` | entries of `GET /v1/models/status` whose `model_type` is `llm` or `vlm` and whose `is_hidden` is false. `ModelInfo.ctx` = `max_context_window` |
+| `model` | the model of the selected tier (4.3.2) |
+| `token` | not stored in `Backend`. See 4.3.3 |
+| `notes` | `401` when the key is rejected, `claude_code.mode` when it is not `local` |
+
+`fetchModels` in `HTTPKit.swift` stays as it is for the other kinds. oMLX gets its own reader of
+`/v1/models/status`, because `/v1/models` reports `max_model_len` and not the configured window,
+and also lists the `claude-*` aliases and non-chat entries (`MarkItDown`).
+
+A new environment override `CLAUDE_SWITCH_OMLX_HOME` replaces `~/.omlx` for the two files read
+(`settings.json`, `logs/server.log`), in the same way `CLAUDE_CONFIG_DIR` and
+`CLAUDE_SWITCH_APPSUPPORT_DIR` already redirect the other paths. It exists so that a run can
+point claude-switch at a directory with a wrong port or a wrong key and show the failure.
+
+### 4.3.2 Tier models
+
+Recommended (open decision Q1): oMLX is the single owner. claude-switch reads
+`claude_code.opus_model`, `sonnet_model` and `haiku_model` from `~/.omlx/settings.json` each time
+it writes a profile or switches. It stores no copy.
+
+| Case | Result |
+| --- | --- |
+| all three set and present in `/v1/models/status` | used as they are |
+| a tier is empty | that tier takes the main model, as `integrations/claude.py` does (`ctx.opus_model or ctx.model`) |
+| a tier names a model that `/v1/models/status` does not list | the command stops before writing anything. oMLX answers an unknown `model` with 404, so the session would fail on its first request for that tier |
+| `--opus ID`, `--sonnet ID`, `--haiku ID` on the command line | override that tier for this one profile. Not stored |
+
+The main model of a session is chosen by `--tier opus|sonnet|haiku` (default `opus`, which is
+also oMLX's `default_model` today) or by `--model ID`. `ANTHROPIC_MODEL` is written as the real
+model id, as the launcher does.
+
+`envSet` in `Engine.swift` today copies one model into `ANTHROPIC_MODEL`,
+`ANTHROPIC_SMALL_FAST_MODEL` and the three tier variables. It gains a tier form:
+
+| Variable | Value for `omlx` |
+| --- | --- |
+| `ANTHROPIC_MODEL` | model of the selected tier, or `--model` |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | opus tier model |
+| `ANTHROPIC_DEFAULT_SONNET_MODEL` | sonnet tier model |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | haiku tier model |
+| `ANTHROPIC_SMALL_FAST_MODEL` | haiku tier model |
+
+The other kinds keep the one-model form.
+
+### 4.3.3 Key
+
+The key is read at the moment it is needed and is written nowhere by claude-switch.
+
+- A new subcommand `claude-switch backend-key <kind>` prints the key of one backend to stdout
+  and exits 0, or prints nothing and exits 1. For `omlx` it reads `auth.api_key` from
+  `~/.omlx/settings.json`. It is the counterpart of the existing `keychain-key` (Console key).
+- A Claude Code profile for `omlx` sets `apiKeyHelper` to
+  `"<claude-switch>" backend-key omlx`. Claude Code sends the helper's output as `X-Api-Key`
+  and `Authorization: Bearer`; oMLX accepts both. The profile holds no `ANTHROPIC_AUTH_TOKEN`.
+- When oMLX's key is changed in its dashboard, the next helper call returns the new key.
+- `isManagedApiKeyHelper` in `SettingsEditor.swift` today matches the string `keychain-key`. It
+  is widened to match both helper subcommands, so the rule added in k13 (the user's own
+  `apiKeyHelper` is saved in `Store` while claude-switch owns that key, and put back afterwards)
+  covers `omlx` too.
+
+One interaction to confirm by execution in card C3: `ANTHROPIC_AUTH_TOKEN` has precedence over
+`apiKeyHelper`. If the global `~/.claude/settings.json` holds a token for another backend (after
+`switch strata`), a session started with the `omlx` profile would send that token. The profile
+cannot remove a key of the user settings. `local command` reports this case as a warning; card C8
+removes the cause.
+
+### 4.3.4 Context window
+
+`modelWindow` for `omlx` is the minimum of `max_context_window` over the main model and the three
+tier models, as `cli.py` does. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is process-wide in Claude Code,
+so a larger value would be wrong for the tier with the smallest window.
+
+Today that minimum is 1,048,576. The launcher writes `CLAUDE_CODE_AUTO_COMPACT_WINDOW` only
+between 100,000 and 1,000,000, so on this Mac it sets no compaction window at all. claude-switch
+derives one (4.3.5).
+
+### 4.3.5 Inputs to `derivePolicy`
+
+`isLocalKind` returns true for `omlx`. `Residency` is filled from oMLX as follows.
+
+| `Residency` field | Source | Reading on 2026-12-14 |
+| --- | --- | --- |
+| `prefillTps` | `GET /api/status` `avg_prefill_tps` | 1022.8 |
+| `bytesPerToken` | last `KV override N KB/tok` line of `~/.omlx/logs/server.log`, times 1024 | 23,275 |
+| `capMib` | (`final_ceiling` - `current_model_memory`) from `GET /health`, in MiB | 8,384 |
+| `slots`, `parkedConvs`, `evictions` | none. oMLX reports no such counters | nil |
+| `engineMaxContext` | the minimum window of 4.3.4 | 1,048,576 |
+
+With these readings and the defaults (`DEFAULT_SESSIONS` 2, `DEFAULT_COLD_PREFILL_S` 300) the
+three candidates of `derivePolicy` are 306,840 (cold re-read), 188,867 (resident budget divided
+by two sessions) and 1,040,576 (model window). The window would be 188,000. This number was
+computed from the readings above; it is not the output of a run.
+
+Three limits of these inputs, stated in the profile's warnings:
+
+- The ceiling moves with the memory use of other applications, so `capMib` is a reading of one
+  moment. The profile records when it was written (`_ccswitch.written`), and `local status`
+  reports the live value.
+- `avg_prefill_tps` is an average over all requests since server start, including short ones.
+  k12 measured about 2,000 tok/s for inputs of 23K to 93K tokens on `oQ8e-mtp` alone.
+- Whether (`final_ceiling` - `current_model_memory`) is the memory oMLX gives to KV caches is the
+  k12 recommendation and has not been confirmed by a run. Card C3 confirms it by filling a
+  session and reading `GET /health` against the log.
+
+When the `KV override` line is absent, `bytesPerToken` is nil, the resident-budget candidate is
+dropped, and the existing `policy.noresidency` warning is shown.
+
+### 4.3.6 Settings the launcher applies
+
+| `omlx-cli launch claude` | Session profile (`~/.claude/profiles/omlx.json`) | Global `switch omlx` | Reason |
+| --- | --- | --- | --- |
+| `ANTHROPIC_BASE_URL` | env | env | |
+| `ANTHROPIC_AUTH_TOKEN` = key | not written; `apiKeyHelper` | not written; `apiKeyHelper` | 4.3.3 |
+| `ANTHROPIC_API_KEY` = `""` | not written | removed (existing rule) | the helper supplies the key |
+| `ANTHROPIC_MODEL`, three tier variables | env | env | 4.3.2 |
+| `CLAUDE_CODE_SUBAGENT_MODEL` = haiku tier | not written | not written | k12 decision 2: subagents follow the session's model. With today's tiers the haiku model equals the sonnet model, so the value would change nothing now |
+| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | env | env | 4.3.4 |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `autoCompactWindow` setting, or env under `--hard` | env under `--hard` only | existing policy rule (`policyEnv`, `policySettings`) |
+| `CLAUDE_CODE_ATTRIBUTION_HEADER=0` | env | env | already written for every local kind |
+| `CLAUDE_CODE_AUTO_MODE_SERVER=0` | env | not written | not in `MANAGED_KEYS` |
+| `API_TIMEOUT_MS=3000000` | env | not written | not in `MANAGED_KEYS`; removing it on the way back to `official` would delete a value the user may have set |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | not written | not written | it turns off cross-session messaging (`ListAgents`, `SendMessage`), which the kanban sessions on this Mac use. The launcher's own `--cross-session` flag leaves it unset for the same reason |
+| `DISABLE_AUTOUPDATER`, `DISABLE_ERROR_REPORTING`, `DISABLE_FEEDBACK_COMMAND`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` (launcher, `--cross-session` only) | not written | not written | they do not concern the backend; the user's own settings decide |
+| `--disallowedTools LSP` | `permissions.deny: ["LSP"]` | not written | the launcher's reason holds: an LSP tool schema added mid-session changes the system region of the prompt and forces a full re-prefill |
+| `--settings {"useAutoModeDuringPlan":false}` | `useAutoModeDuringPlan: false` | not written | local prefill can exceed the plan classifier's deadline |
+
+The global switch writes `env` keys of `MANAGED_KEYS` and the managed `apiKeyHelper`, and nothing
+else, because `SettingsEditor.apply` is merge-only over those. Top-level keys (`permissions`,
+`useAutoModeDuringPlan`) stay out of its reach. `switch omlx` prints one line saying that the
+session profile carries the remaining settings.
+
+Whether `permissions.deny: ["LSP"]` in a `--settings` file removes the LSP tool in the same way
+as `--disallowedTools LSP` is confirmed by a run in card C3. If it does not, the flag is added
+to the profile's command line instead.
+
+Shape of the profile. Values are those of this Mac; `autoCompactWindow` is the computed figure
+of 4.3.5.
+
+```json
+{
+  "_ccswitch": {
+    "kind": "omlx",
+    "model": "Qwen4-35B-A3B-oQ8e-mtp",
+    "tiers": {
+      "source": "omlx:claude_code",
+      "opus": "Qwen4-35B-A3B-oQ8e-mtp",
+      "sonnet": "Qwen4-35B-A3B-oQ4e-mtp",
+      "haiku": "Qwen4-35B-A3B-oQ4e-mtp"
+    },
+    "compact_window": 188000,
+    "model_window": 1048576,
+    "resident_budget_tokens": 377735,
+    "sessions": 2,
+    "written": "2026-12-14T10:20:31Z"
+  },
+  "apiKeyHelper": "\"/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch\" backend-key omlx",
+  "autoCompactWindow": 188000,
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8000",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "Qwen4-35B-A3B-oQ4e-mtp",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "Qwen4-35B-A3B-oQ8e-mtp",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "Qwen4-35B-A3B-oQ4e-mtp",
+    "ANTHROPIC_MODEL": "Qwen4-35B-A3B-oQ8e-mtp",
+    "ANTHROPIC_SMALL_FAST_MODEL": "Qwen4-35B-A3B-oQ4e-mtp",
+    "API_TIMEOUT_MS": "3000000",
+    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+    "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1048576"
+  },
+  "permissions": { "deny": ["LSP"] },
+  "statusLine": {
+    "type": "command",
+    "command": "\"/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch\" statusline || true"
+  },
+  "useAutoModeDuringPlan": false
+}
+```
+
+### 4.3.7 Global switch and session profile
+
+| | Global switch (`switch omlx`) | Session profile (`profile omlx`, `local command omlx`) |
+| --- | --- | --- |
+| Written file | `~/.claude/settings.json` | `~/.claude/profiles/omlx.json` |
+| Applies to | every Claude Code session started afterwards, including background sessions | the one session started with `claude --settings <file>` |
+| Launcher settings of 4.3.6 | the `MANAGED_KEYS` subset | all of them |
+| Undo | `switch official`, or `restore` | delete the file |
+
+The session profile is the form the `local` commands use, and the form to prefer for a local
+model: the global switch also moves the sessions that other tools start on this Mac.
+
+`gatherStatus` recognises the global state `omlx` by `ANTHROPIC_BASE_URL` equal to the oMLX
+base. That comparison is placed before the existing "managed `apiKeyHelper` means `console`"
+branch, because `omlx` now carries a managed helper too.
+
+### 4.3.8 The k12 decisions, restated
+
+| k12 section 5 | k12 recommendation | This design | Changed |
+| --- | --- | --- | --- |
+| 1. A model per tier | store tiers for oMLX in `StoreConfig` | read them from `~/.omlx/settings.json` `claude_code.*` (Q1) | yes. On 2026-12-14 the user set the tiers in oMLX's Integrations page. A second copy in `Store` would be a second owner, and oMLX's `claude-*` aliases would follow one while claude-switch followed the other |
+| 2. `CLAUDE_CODE_SUBAGENT_MODEL` | do not set | do not set | no |
+| 3. Where the key is read | `~/.omlx/settings.json` at use, through `apiKeyHelper` | same, through `backend-key omlx` | no |
+| 4. Where the window is read | `/v1/models/status` `max_context_window`, minimum over tiers | same | no |
+| 5. `Residency` inputs | HTTP endpoints; bytes per token from the log | same | no. The memory sentence of k12 is corrected: the ceiling is not fixed (4.2) |
+| 6. LSP deny, `useAutoModeDuringPlan`, `NONESSENTIAL_TRAFFIC` | copy the first two, not the third | same, in the session profile only | narrowed: the global switch writes neither (4.3.6) |
+| 7. Aliases or real ids | real ids | real ids | no |
+| 8. Strata together with oMLX | user lowers oMLX's ceiling by hand | not decided here. `local status` reports both backends and the live ceiling, so the state is visible | - |
+| 9. Model downloads | user decision | out of scope | - |
+
+## 4.4 Codex
+
+### 4.4.1 What a Codex session on a local backend needs
+
+Codex 0.177.4 with a custom provider sends `POST <base_url>/responses` (OpenAI Responses API)
+with a Bearer token. A backend can serve Codex only if it serves that route. The Anthropic
+route that Claude Code uses is a different one.
+
+| Backend | `POST /v1/responses` | State on 2026-12-14 |
+| --- | --- | --- |
+| oMLX | route exists (422 on an empty body). A full Codex turn with a tool call has not been run | usable after card C5 confirms it |
+| LM Studio | not checked: the server is stopped | not offered |
+| Strata | not checked: the server is stopped, and this card does not send requests to Strata. `~/.codex/config.toml.bak-20261211-openai-default` holds a `[model_providers.strata]` section with `wire_api = "responses"` at `http://127.0.0.1:47831/v1`, a different port from the instance file's 18500 | not offered |
+| custom | depends on the declared endpoint | not offered |
+
+Recommended (open decision Q4): Codex sessions are offered for `omlx` only. For the other kinds
+`local status` reports `sessions.codex.supported: false` with the reason `not verified`, and
+`local command <kind> --tool codex` exits 72. Each of them becomes available through its own
+card that runs a real Codex turn against it.
+
+### 4.4.2 What claude-switch writes
+
+One profile file per backend, `$CODEX_HOME/ccswitch-<kind>.config.toml` (default
+`~/.codex/ccswitch-omlx.config.toml`), mode 600. `~/.codex/config.toml` is not written. The
+user's base configuration (approval policy, sandbox mode, MCP servers, hooks) stays in effect
+because the profile is layered over it.
+
+```toml
+# Written by claude-switch. Regenerated by `claude-switch local command omlx --tool codex`.
+model = "Qwen4-35B-A3B-oQ8e-mtp"
+model_provider = "ccswitch-omlx"
+model_context_window = 1048576
+
+[model_providers.ccswitch-omlx]
+name = "oMLX (claude-switch)"
+base_url = "http://127.0.0.1:8000/v1"
+
+[model_providers.ccswitch-omlx.auth]
+command = "/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch"
+args = ["backend-key", "omlx"]
+```
+
+| Choice | Reason |
+| --- | --- |
+| a profile file and `codex -p ccswitch-omlx`, not `-c` overrides | 0.177.4 labels `-c` deprecated; the command stays one short argument; the loopback run accepted provider keys in a profile file |
+| provider id `ccswitch-omlx`, not `omlx` | `omlx-cli launch codex_app` writes `[model_providers.omlx]` into `config.toml`. A separate id keeps the two from overwriting each other |
+| `auth.command`, not `env_key` | no key in the file, in the environment, or in the printed command. Same source as 4.3.3 |
+| `model` | `--model`, else `integrations.codex_model` of `~/.omlx/settings.json` (`null` today), else `default_model` of `GET /health`. Codex has no tiers |
+| `model_context_window` in the profile | the profile names one model, so one window is correct for it. `max_context_window` of that model |
+| no `model_catalog_json` | oMLX's launcher writes a catalog so that `/model` can switch among all served models, and to do so it first runs Codex against a loopback listener to capture its built-in instructions. A claude-switch profile names one model. Without a catalog Codex prints `Model metadata for <id> not found. Defaulting to fallback metadata`; card C5 records whether a turn with a tool call completes under that fallback, and adds a catalog only if it does not |
+
+### 4.4.3 Commands
+
+| Mode | `argv` |
+| --- | --- |
+| interactive | `codex -p ccswitch-omlx` |
+| single shot | `codex exec -p ccswitch-omlx <prompt>` |
+
+Flags such as `--skip-git-repo-check`, `-C <dir>`, `--json` and `-s <sandbox>` are Codex's own
+and are passed through after `--` (4.5.3). claude-switch adds none of them by itself.
+
+### 4.4.4 `codex_app`
+
+`omlx-cli launch codex_app` does three things: it writes a model catalog
+`~/.codex/omlx-codex-app-models-<sha256 prefix>.json`; it rewrites `~/.codex/config.toml` (a
+`.bak` copy first), setting the top-level `model`, `model_provider = "omlx"` and
+`model_catalog_json` and appending `[model_providers.omlx]`; then it runs `codex app` with
+`OMLX_API_KEY` in the environment. The desktop app reads the provider from `config.toml`, so the
+change applies to every later Codex session, CLI sessions included, until the file is restored.
+
+The desktop app is not installed on this Mac, where `codex app` opens the installer. claude-switch
+does not implement this path: it would make claude-switch a second writer of
+`~/.codex/config.toml`, and nothing can be confirmed by a run here. `local status` reports
+`tools.codex_app.installed: false`.
+
+## 4.5 The `local` command group
+
+### 4.5.1 Why a group
+
+Recommended (open decision Q2): four subcommands under one word, `local`.
+
+| Existing command | Kept as | Relation to the group |
+| --- | --- | --- |
+| `sessions [--all] [--json]` | unchanged. It lists Claude Code session ids for `cc-ask -s` | none. The group has no subcommand named `sessions` |
+| `status [--json]` | unchanged output, plus the `omlx` entry | `local status` is a separate report with a versioned schema. Both call `gatherStatus` and the `discover*` functions |
+| `models <kind>` | unchanged, accepts `omlx` | `local status --kind <kind>` holds the same list in JSON |
+| `check <kind>` | unchanged output | calls the function behind `local check --tool api` |
+| `profile <kind>` | unchanged output | calls the function behind `local command --tool claude`. One implementation, two front ends |
+
+The existing JSON of `status --json` has no version field and writes missing values as `""` and
+`0`. Changing it in place would alter what present readers get. The group starts with rules that
+hold for every subcommand (4.5.6), which the older commands do not follow.
+
+The group covers the kinds for which `isLocalKind` can be true: `omlx`, `lmstudio`, `strata`,
+`custom`. `official`, `console` and `hybrid` stay with the existing commands.
+
+### 4.5.2 `local status`
+
+```
+claude-switch local status [--kind K] [--serving] [--json]
+```
+
+Reports each local backend. `--kind` limits discovery to one backend, which also skips the
+others' probes. `--serving` drops backends that are not serving. No network request leaves the
+machine unless `custom` is declared on another host.
+
+JSON for this Mac as read on 2026-12-14 (the two `models` entries shortened to the fields that
+are emitted):
+
+```json
+{
+  "schema_version": 1,
+  "command": "local status",
+  "generated_at": "2026-12-14T10:20:31Z",
+  "claude_switch": {
+    "exe": "/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch"
+  },
+  "global": { "kind": "official", "base": null, "model": null },
+  "tools": {
+    "claude": { "installed": true, "path": "/opt/homebrew/bin/claude", "version": "2.1.346" },
+    "codex": { "installed": true, "path": "/opt/homebrew/bin/codex", "version": "0.177.4" },
+    "codex_app": { "installed": false, "path": null, "version": null }
+  },
+  "backends": [
+    {
+      "kind": "omlx",
+      "title": "oMLX",
+      "present": true,
+      "serving": true,
+      "base": "http://127.0.0.1:8000",
+      "version": "0.8.6rc1",
+      "auth": {
+        "required": true,
+        "source": "~/.omlx/settings.json auth.api_key",
+        "available": true
+      },
+      "apis": { "anthropic_messages": true, "openai_responses": true },
+      "sessions": {
+        "claude": { "supported": true, "reason": null },
+        "codex": { "supported": true, "reason": null }
+      },
+      "tiers": {
+        "source": "omlx:claude_code",
+        "opus": "Qwen4-35B-A3B-oQ8e-mtp",
+        "sonnet": "Qwen4-35B-A3B-oQ4e-mtp",
+        "haiku": "Qwen4-35B-A3B-oQ4e-mtp"
+      },
+      "default_model": "Qwen4-35B-A3B-oQ8e-mtp",
+      "models": [
+        {
+          "id": "Qwen4-35B-A3B-oQ4e-mtp",
+          "loaded": true,
+          "context_window": 1048576,
+          "max_output_tokens": 32768,
+          "disk_bytes": 36976251365,
+          "resident_bytes": 9009565032
+        },
+        {
+          "id": "Qwen4-35B-A3B-oQ8e-mtp",
+          "loaded": true,
+          "context_window": 1048576,
+          "max_output_tokens": 32768,
+          "disk_bytes": 65156598793,
+          "resident_bytes": 13658492144
+        }
+      ],
+      "memory": {
+        "ceiling_bytes": 32076696344,
+        "ceiling_is_dynamic": true,
+        "model_bytes": 23278387485,
+        "kv_bytes_per_token": 23275
+      },
+      "load": {
+        "active_requests": 0,
+        "waiting_requests": 0,
+        "max_concurrent_requests": 8
+      },
+      "speed": { "avg_prefill_tps": 1022.8, "avg_generation_tps": 16.7 },
+      "notes": []
+    },
+    {
+      "kind": "lmstudio",
+      "title": "LM Studio (Bionic)",
+      "present": true,
+      "serving": false,
+      "base": "http://127.0.0.1:8234",
+      "version": null,
+      "auth": { "required": false, "source": null, "available": true },
+      "apis": { "anthropic_messages": null, "openai_responses": null },
+      "sessions": {
+        "claude": { "supported": false, "reason": "not serving" },
+        "codex": { "supported": false, "reason": "not verified" }
+      },
+      "tiers": null,
+      "default_model": null,
+      "models": [],
+      "memory": null,
+      "load": null,
+      "speed": null,
+      "notes": []
+    },
+    {
+      "kind": "strata",
+      "title": "Strata",
+      "present": true,
+      "serving": false,
+      "base": "http://127.0.0.1:18500",
+      "version": null,
+      "auth": {
+        "required": true,
+        "source": "~/.strata/data/native-instances/*.json api_key",
+        "available": true
+      },
+      "apis": { "anthropic_messages": null, "openai_responses": null },
+      "sessions": {
+        "claude": { "supported": false, "reason": "not serving" },
+        "codex": { "supported": false, "reason": "not verified" }
+      },
+      "tiers": null,
+      "default_model": null,
+      "models": [],
+      "memory": null,
+      "load": null,
+      "speed": null,
+      "notes": ["Strata is not serving. Start the app and load a model."]
+    }
+  ]
+}
+```
+
+| Field | Source for `omlx` | For `strata`, `lmstudio`, `custom` |
+| --- | --- | --- |
+| `models[].resident_bytes` | `/v1/models/status` `actual_size` | null |
+| `models[].disk_bytes` | `/v1/models/status` `estimated_size` | null |
+| `memory.ceiling_bytes`, `model_bytes` | `/health` `engine_pool` | `strata`: `Residency.capMib` as `kv_cache_bytes`; others null |
+| `load.*` | `/api/status`, `~/.omlx/settings.json` `scheduler` | null |
+| `speed.*` | `/api/status` | `strata`: `Residency.prefillTps` |
+| `apis.anthropic_messages` | `POST /v1/messages` with an empty JSON body: 400 or 422 means the route exists, 404 or 405 means it does not | same probe, only while serving |
+| `apis.openai_responses` | `POST /v1/responses` with an empty JSON body, same reading | same probe, only while serving |
+
+The empty-body probe loads no model and generates nothing. `custom` appears only when an
+endpoint is declared.
+
+Without `--json` the same content is printed as indented text for a person.
+
+### 4.5.3 `local command`
+
+```
+claude-switch local command <kind> [--tool claude|codex] [--mode interactive|oneshot]
+        [--tier opus|sonnet|haiku] [--model ID] [--opus ID] [--sonnet ID] [--haiku ID]
+        [--format shell|json] [-- <arguments passed to the tool>]
+```
+
+Writes the profile file for that backend and tool, then prints how to start the session. It
+starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell`.
+
+`--format shell` prints exactly one line, quoted for `/bin/sh`:
+
+```
+'/opt/homebrew/bin/claude' --settings '/Users/uhd/.claude/profiles/omlx.json'
+```
+
+`--format json`:
+
+```json
+{
+  "schema_version": 1,
+  "command": "local command",
+  "ok": true,
+  "kind": "omlx",
+  "tool": "claude",
+  "mode": "oneshot",
+  "model": "Qwen4-35B-A3B-oQ8e-mtp",
+  "tiers": {
+    "source": "omlx:claude_code",
+    "opus": "Qwen4-35B-A3B-oQ8e-mtp",
+    "sonnet": "Qwen4-35B-A3B-oQ4e-mtp",
+    "haiku": "Qwen4-35B-A3B-oQ4e-mtp"
+  },
+  "argv": ["/opt/homebrew/bin/claude", "--settings", "/Users/uhd/.claude/profiles/omlx.json", "-p"],
+  "prompt": { "position": "append", "stdin": true },
+  "env": {},
+  "shell": "'/opt/homebrew/bin/claude' --settings '/Users/uhd/.claude/profiles/omlx.json' -p",
+  "files": [
+    { "path": "/Users/uhd/.claude/profiles/omlx.json", "mode": "0600", "holds_secret": false }
+  ],
+  "secret": {
+    "in_output": false,
+    "resolved_at": "run time",
+    "by": "apiKeyHelper",
+    "helper": ["/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch", "backend-key", "omlx"]
+  },
+  "policy": {
+    "compact_window": 188000,
+    "model_window": 1048576,
+    "reason": "resident 378k / 2"
+  },
+  "warnings": []
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `argv` | the program and its arguments, one array element each. The reader runs it without a shell |
+| `env` | variables to add to the reader's own environment. Empty for `omlx`, because everything is in the profile file |
+| `prompt.position` | `append`: for `--mode oneshot` the prompt is the next element after `argv`. `stdin: true`: the tool also reads the prompt from stdin |
+| `shell` | the same command as one `/bin/sh` line |
+| `files` | every file this call wrote |
+| `secret` | where the key comes from when the command runs. `in_output` is always false (Q3) |
+
+For `--tool codex` the `argv` is `["/opt/homebrew/bin/codex", "-p", "ccswitch-omlx"]`, or with
+`--mode oneshot` `["/opt/homebrew/bin/codex", "exec", "-p", "ccswitch-omlx"]`, and `secret.by`
+is `model_providers.ccswitch-omlx.auth`.
+
+Arguments after `--` are appended to `argv` unchanged.
+
+Key handling (open decision Q3): no form of the output holds a key. For `strata` and `custom`,
+whose profiles today hold `ANTHROPIC_AUTH_TOKEN` in a mode-600 file, `files[].holds_secret` is
+`true` until card C8 moves them to `backend-key`.
+
+### 4.5.4 `local run`
+
+```
+claude-switch local run <kind> [--tool claude|codex] [-p PROMPT | --stdin]
+        [--tier ...] [--model ID] [--opus ID] [--sonnet ID] [--haiku ID] [--cwd DIR]
+        [-- <arguments passed to the tool>]
+```
+
+Does what `local command` does and then replaces its own process with the tool (`execve`), so
+stdin, stdout, stderr, signals and the exit code are the tool's. Without `-p` and `--stdin` the
+session is interactive. With `-p PROMPT` it runs `claude -p PROMPT` or `codex exec PROMPT`; with
+`--stdin` the tool reads the prompt from stdin.
+
+It starts no server and no application. When the backend is not serving it exits 69. (The global
+`switch` keeps its `--no-autostart` behaviour; an agent calling `local run` gets no window opened
+on the user's screen.)
+
+Whether claude-switch starts sessions at all, or only prints commands, is open decision Q5.
+
+### 4.5.5 `local check`
+
+```
+claude-switch local check <kind> [--tool api|claude|codex] [--model ID] [--timeout S] [--json]
+```
+
+| `--tool` | What runs | Pass condition |
+| --- | --- | --- |
+| `api` (default) | `probeMessages`: `POST /v1/messages`, `max_tokens` 4, on the selected model | HTTP 200 |
+| `claude` | the `oneshot` command of `local command`, prompt `Reply with the single word OK.`, with `--output-format json` | exit 0 and a non-empty result |
+| `codex` | `codex exec -p ccswitch-<kind> --skip-git-repo-check --ephemeral`, same prompt, in a temporary directory | exit 0 and a non-empty last message |
+
+`--timeout` defaults to 120 seconds; k12 measured 7.1 seconds for a first request that includes
+loading a model. Unlike the existing `check`, which tries up to four models, `local check` tests
+one model and reports that one.
+
+```json
+{
+  "schema_version": 1,
+  "command": "local check",
+  "ok": true,
+  "kind": "omlx",
+  "tool": "api",
+  "model": "Qwen4-35B-A3B-oQ8e-mtp",
+  "http_status": 200,
+  "elapsed_ms": 2710,
+  "output_excerpt": null,
+  "error": null
+}
+```
+
+`elapsed_ms` above is an example value, not a measurement.
+
+### 4.5.6 Rules for every `local` subcommand
+
+- No prompt, no picker, no confirmation. A choice that cannot be made from the arguments is an
+  error with exit 64, and the JSON error lists the candidates.
+- With `--json` or `--format json`, stdout holds exactly one JSON document, on success and on
+  failure. Anything for a person goes to stderr.
+- JSON keys and enumerated values are English and do not follow the UI language. Keys are sorted.
+  A value that is not known is `null`; it is never `""` or `0`.
+- Units are in the key name: `_bytes`, `_tokens`, `_ms`, `_tps`. Times are ISO 8601 in UTC.
+- `schema_version` is an integer. Adding a key does not change it. Removing a key, renaming one,
+  or changing a type or a unit raises it.
+- No key value appears in stdout, stderr, or `switch.jsonl`. `logEvent` already masks fields
+  whose name contains `key` or `token`.
+- No colour codes. Output does not depend on whether stdout is a terminal.
+- Discovery of one backend takes at most 5 seconds; `--kind` skips the others.
+
+Failure document:
+
+```json
+{
+  "schema_version": 1,
+  "command": "local command",
+  "ok": false,
+  "error": {
+    "code": "not_serving",
+    "exit": 69,
+    "message": "strata: GET /v1/models did not answer at http://127.0.0.1:18500",
+    "candidates": null
+  }
+}
+```
+
+| Exit | `error.code` | When |
+| --- | --- | --- |
+| 0 | - | success |
+| 64 | `usage` | unknown subcommand, kind, flag or value; ambiguous choice |
+| 66 | `absent` | the backend is not installed or not declared |
+| 69 | `not_serving` | the backend is present and does not answer |
+| 72 | `tool_unavailable` | `claude` or `codex` is not installed, or that tool is not offered on that backend |
+| 73 | `cannot_write` | the profile file could not be written |
+| 76 | `round_trip_failed` | `local check` got a response that does not pass |
+| 77 | `key_unavailable` | the backend requires a key and none could be read |
+| other | - | `local run` only: the exit code of the tool |
+
+The numbers are those of `sysexits.h` (`EX_USAGE`, `EX_NOINPUT`, `EX_UNAVAILABLE`, `EX_OSFILE`,
+`EX_CANTCREAT`, `EX_PROTOCOL`, `EX_NOPERM`). They are above the small codes that `claude` and
+`codex` return themselves, so a caller of `local run` can tell which program failed. The existing
+commands keep 0, 1 and 2.
+
+### 4.5.7 How an agent finds claude-switch
+
+| Step | Detail |
+| --- | --- |
+| 1 | `claude-switch` on `PATH`. `install-cli` writes the wrapper `~/.local/bin/claude-switch`; it exists on this Mac |
+| 2 | otherwise `/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch` |
+| 3 | `claude-switch local status --json`; read `schema_version` first |
+
+`claude-switch help` lists the group. README.md and README.ko.md get a section with the four
+commands and the exit table, written so that it can be copied into an agent's instruction file
+(`CLAUDE.md`, `AGENTS.md`).
+
+A sequence an agent can follow:
+
+```
+claude-switch local status --serving --json
+claude-switch local check omlx --json
+claude-switch local run omlx --tool claude -p "Summarise README.md" -- --output-format json
+```
+
+## 4.6 Menu bar app
+
+| Menu item | Behaviour |
+| --- | --- |
+| `oMLX` under "Local Engines" | state dot and `serving` / `stopped`, as for Strata and LM Studio |
+| Tier lines (Opus, Sonnet, Haiku) | shown, not editable: the values are oMLX's (Q1) |
+| Switch | global `switch omlx` |
+| Copy new-session command (Claude Code) | the `shell` line of `local command omlx --tool claude` |
+| Copy new-session command (Codex) | the `shell` line of `local command omlx --tool codex`; disabled when `codex` is not installed |
+| Context / compaction | the existing submenu, with `omlx` as one more kind |
+
+## 4.7 Risks
+
+| Risk | Handling |
+| --- | --- |
+| oMLX renames a JSON key or a log line between versions | every oMLX reading is optional: a missing value becomes `null` and a warning, and discovery still reports `serving` from `/health` |
+| `~/.omlx/settings.json` is replaced while it is read | a read that does not parse is retried once; then exit 77 or a `null` field |
+| the global `ANTHROPIC_AUTH_TOKEN` of another backend is sent to oMLX | 4.3.3; warning in `local command`, removed by card C8 |
+| a tier's model is unloaded when memory is short | oMLX loads the requested model per request (k12). The session keeps working and that request takes longer; `local status` shows `loaded` per model |
+| the Mac Studio screen is the user's own | no `local` subcommand opens an application. The menu is exercised on the Mac mini or a test VM (card C7) |
+
+## 4.8 Implementation cards
+
+No unit tests are written. Each card is confirmed by running the built binary, and each check is
+broken once on purpose to see it fail. Builds go to a local folder through `CCSWITCH_BUILD_DIR`.
+Runs use `CLAUDE_CONFIG_DIR`, `CLAUDE_SWITCH_APPSUPPORT_DIR`, `CLAUDE_SWITCH_OMLX_HOME` and
+`CODEX_HOME` set to temporary directories wherever the card writes files.
+
+| Card | Change | Files |
+| --- | --- | --- |
+| C1 | `omlx` kind, detection, models with windows; `status`, `list`, `models omlx`, `check omlx` | `Core.swift` (kind, `Paths`, strings), `Discovery.swift` (`discoverOMLX`), `HTTPKit.swift` (status reader), `Engine.swift` (`gatherStatus`, `backendFor`), `CLI.swift` (usage lines), `Policy.swift` (`isLocalKind`, `kindTitle`) |
+| C2 | `backend-key <kind>`; managed helper recognised for both subcommands | `CLI.swift`, `Core.swift`, `SettingsEditor.swift` (`isManagedApiKeyHelper`), `Engine.swift` (helper command) |
+| C3 | tier form of `envSet`; `omlx` branch of `writeProfileFile` with the settings of 4.3.6; `Residency` from oMLX; `profile omlx`, `policy omlx` | `Engine.swift`, `Policy.swift`, `Discovery.swift` (oMLX residency), `CLI.swift` (tier flags) |
+| C4 | global `switch omlx` and its detection in `gatherStatus` | `Engine.swift`, `SettingsEditor.swift`, `CLI.swift` |
+| C5 | Codex profile writer | new `CodexProfile.swift`; `Core.swift` (`Paths.codexHome`) |
+| C6 | `local status`, `local command`, `local run`, `local check`; exit codes; `profile` and `check` call the shared functions | new `LocalCLI.swift`; `CLI.swift` (dispatch), `Core.swift` (usage strings), `Engine.swift` (shared entry points) |
+| C7 | menu items of 4.6 | `UIApp.swift`, `Core.swift` (strings) |
+| C8 | `strata` and `custom` profiles and global switch use `backend-key` instead of a written token | `Engine.swift`, `CLI.swift`, `Discovery.swift` |
+| C9 | README.md, README.ko.md, `docs/02_design.md` module table, TESTING.md | documents only |
+
+Order. `Engine.swift` is changed by C1, C2, C3, C4, C6 and C8, and `CLI.swift` by C1, C2, C3,
+C4, C6 and C8, so those run one after another: C1, C2, C3, C4, C6, C8. C5 touches only a new
+file and `Core.swift` `Paths`; it can run beside C3 and C4 once C2 is merged, and must be merged
+before C6. C7 follows C6. C9 is last.
+
+| Card | Confirmed by running | Broken on purpose |
+| --- | --- | --- |
+| C1 | `claude-switch status` lists `omlx  serving` and two models with `1048576 ctx`; `models omlx` prints neither `claude-opus` nor `MarkItDown`; `check omlx` prints `OK (HTTP 200)` | `CLAUDE_SWITCH_OMLX_HOME` at a copy of `settings.json` with port 8001: `stopped`. With a wrong key: note `401` |
+| C2 | `claude-switch backend-key omlx \| wc -c` is greater than 1; exit 0. A `settings.json` holding a user `apiKeyHelper` keeps it in `Store` across `switch console` and back (k13 run repeated) | an `OMLX_HOME` without `auth.api_key`: no output, exit 1 |
+| C3 | `profile omlx` writes the file of 4.3.6; `grep -c` of the key in it is 0. `claude --settings <file> -p` answers for `--model opus`, `sonnet`, `haiku`, and `~/.omlx/logs/server.log` shows the tier's model id for each. The LSP tool is absent from the session's tool list. `GET /health` before and after a long session is compared with the `capMib` assumption of 4.3.5 | `--haiku no-such-model`: refused before writing. A profile with the helper line removed: the session's first request is 401 |
+| C4 | in a temporary `CLAUDE_CONFIG_DIR`: `switch omlx`, `status` shows `current: omlx`; `switch official`; `diff` against the original `settings.json` is empty | `switch omlx` with oMLX's port changed in the copy: refused, file unchanged |
+| C5 | with a temporary `CODEX_HOME` holding a copy of `config.toml`: `codex exec -p ccswitch-omlx` completes a turn that runs one shell command; `config.toml` is byte-identical afterwards; `grep -c` of the key in the profile is 0 | `auth.args` pointing at an unknown kind: Codex reports the 401 or the failed command |
+| C6 | each subcommand's JSON passes `python3 -m json.tool`; each row of the exit table is produced once; `local run omlx -p` returns the tool's output and exit code; all outputs together contain the key 0 times (`grep -c`) | a stopped backend: exit 69 and the failure document; `--tool codex` on `strata`: exit 72 |
+| C7 | the built app's menu on the Mac mini or a test VM (vmq turn), read through cua-driver: the oMLX lines and both copy items | oMLX unreachable from that machine: the item shows `stopped` and the copy items are disabled |
+| C8 | `profile strata` holds no `ANTHROPIC_AUTH_TOKEN`; a Strata session started from it answers (needs Strata serving) | the instance file renamed: `backend-key strata` exits 1 |
+| C9 | every command line in the README section is pasted and run once | - |
+
+## 4.9 Open decisions
+
+| # | Decision | Recommended |
+| --- | --- | --- |
+| Q1 | Owner of the tier models | oMLX's `claude_code.*`, read at each use; per-call flags only |
+| Q2 | Command names | a `local` group: `status`, `command`, `run`, `check` |
+| Q3 | Key in the command output | never; resolved at run time by `backend-key` |
+| Q4 | Backends offered for Codex | `omlx` only, others after their own verification |
+| Q5 | Does claude-switch start sessions | yes: `local run`, next to `local command` |
+
+This section is replaced by the answers when they arrive.
