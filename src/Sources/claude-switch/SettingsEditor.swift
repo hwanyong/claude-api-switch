@@ -5,10 +5,19 @@ struct SettingsFailure: Error { let message: String }
 /// Read-modify-write of ~/.claude/settings.json "env" block (and managed apiKeyHelper).
 /// Never touches any other key. Backups + atomic replace + verify + rollback.
 let MANAGED_KEY_HELPER_ARG = "keychain-key"
+/// `backend-key <kind>`: the key of a local backend, read from that backend's own files.
+let BACKEND_KEY_HELPER_ARG = "backend-key"
 
+/// True for an apiKeyHelper that claude-switch wrote (`managedApiKeyHelperCommand`):
+/// a quoted executable followed by `keychain-key`, or by `backend-key <kind>`.
+/// Any other value is the user's own and is kept in Store while claude-switch owns the key.
 func isManagedApiKeyHelper(_ v: Any?) -> Bool {
-    guard let s = v as? String else { return false }
-    return s.contains(MANAGED_KEY_HELPER_ARG)
+    guard let s = v as? String, s.hasPrefix("\"") else { return false }
+    let afterOpen = s.dropFirst()
+    guard let close = afterOpen.firstIndex(of: "\"") else { return false }
+    let args = afterOpen[afterOpen.index(after: close)...].split(separator: " ").map(String.init)
+    if args == [MANAGED_KEY_HELPER_ARG] { return true }
+    return args.count == 2 && args[0] == BACKEND_KEY_HELPER_ARG && BackendKind(rawValue: args[1]) != nil
 }
 
 func isManagedMcpServerEntry(_ v: Any?) -> Bool {

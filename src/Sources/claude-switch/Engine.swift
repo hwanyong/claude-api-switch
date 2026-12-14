@@ -102,8 +102,24 @@ func selfExe() -> String {
     return arg0
 }
 
-func managedApiKeyHelperCommand() -> String {
-    return "\"\(selfExe())\" \(MANAGED_KEY_HELPER_ARG)"
+/// apiKeyHelper value for a backend's key. Console keeps `keychain-key` (Keychain);
+/// every other backend uses `backend-key <kind>` (that backend's own files, read at each call).
+func managedApiKeyHelperCommand(for kind: BackendKind = .console) -> String {
+    let args = kind == .console ? MANAGED_KEY_HELPER_ARG : "\(BACKEND_KEY_HELPER_ARG) \(kind.rawValue)"
+    return "\"\(selfExe())\" \(args)"
+}
+
+/// Key printed by `backend-key <kind>`. Nil when the kind has no key source in claude-switch
+/// or the source holds no key. oMLX: `auth.api_key` of `~/.omlx/settings.json` (docs/04 4.3.3).
+func backendKey(_ kind: BackendKind) -> String? {
+    switch kind {
+    case .omlx:
+        guard let k = readOMLXSettings()?.key,
+              !k.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return k
+    default:
+        return nil
+    }
 }
 
 func mcpExtraEnv() -> [String: String] {
@@ -225,7 +241,7 @@ func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true)
         let rem = MANAGED_KEYS.filter { set[$0] == nil }
         do {
             let bk = try ed.apply(set: set, remove: rem,
-                                  setApiKeyHelper: managedApiKeyHelperCommand(),
+                                  setApiKeyHelper: managedApiKeyHelperCommand(for: .console),
                                   tag: "to-console")
             try ed.setManagedMcpServer(enabled: false, command: selfExe())
             logEvent("switch.ok", ["to": "console", "model": sel ?? "auto",
@@ -357,7 +373,7 @@ func writeProfileFile(kind: BackendKind, model: String?,
         if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
             set[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
         }
-        doc = ["apiKeyHelper": managedApiKeyHelperCommand(), "env": set]
+        doc = ["apiKeyHelper": managedApiKeyHelperCommand(for: .console), "env": set]
         if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
     } else if kind == .hybrid {
         sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"])
