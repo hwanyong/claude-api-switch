@@ -45,19 +45,23 @@ before/after shape from the original design still holds:
 
 ## 2.3 Architecture as shipped
 
-Eleven Swift files, no third-party dependency, one SPM executable target.
+Fifteen Swift files, no third-party dependency, one SPM executable target.
 
 | Module | File | Responsibility |
 | --- | --- | --- |
 | entry point | `main.swift` | no arguments: run the AppKit app; any argument: run the CLI and exit with its code |
-| status item and menu | `UIApp.swift` | `NSStatusItem`, menu rebuild, the custom endpoint dialog, toggles, autostart through `SMAppService` |
-| CLI | `CLI.swift` | twelve subcommands, `--json` output for the machine-readable ones |
-| engine | `Engine.swift` | `gatherStatus`, `switchTo`, `policyFor`, `writeProfileFile`, `checkBackend` |
-| discovery | `Discovery.swift` | Strata instance JSON, LM Studio port probing and `lms` control, declared endpoint probing |
-| HTTP | `HTTPKit.swift` | `GET /v1/models` with three auth styles, `POST /v1/messages` probe, `meta.n_ctx` parsing |
+| status item and menu | `UIApp.swift` | `NSStatusItem`, menu rebuild, the custom endpoint dialog, toggles, the oMLX items and their copy actions, autostart through `SMAppService` |
+| CLI | `CLI.swift` | twenty subcommands and `help`, `--json` output for the machine-readable ones, `backend-key` |
+| `local` command group | `LocalCLI.swift` | `local status`, `command`, `run`, `check`: argument parsing, JSON schema 1, exit codes, shell quoting |
+| engine | `Engine.swift` | `gatherStatus`, `globalSelection`, `backendKind`, `switchTo`, `policyFor`, `sessionCredential`, `writeSessionProfile`, `writeProfileFile`, `roundTrip`, `checkBackend` |
+| Codex profile | `CodexProfile.swift` | writes `$CODEX_HOME/ccswitch-omlx.config.toml`, which holds no key |
+| discovery | `Discovery.swift` | Strata instance JSON, LM Studio port probing and `lms` control, declared endpoint probing, oMLX `settings.json` and tier models |
+| HTTP | `HTTPKit.swift` | `GET /v1/models` with three auth styles, oMLX `/v1/models/status` and `/api/status`, `POST /v1/messages` probe, route probe, `meta.n_ctx` parsing |
 | settings editing | `SettingsEditor.swift` | `flock`, merge-only write, backup, atomic replace, read-back verify, rollback, restore |
 | policy | `Policy.swift` | engine log parsing into `Residency`, `derivePolicy`, warning set, what to publish |
 | watch | `Watch.swift` | status line, live session records, transcript tail scan |
+| Console MCP server | `MCPServer.swift` | the `stdio` MCP server of hybrid mode |
+| Claude Code sessions | `SessionAsk.swift` | `sessions`, `ask` (`cc-ask`), `install-cli`, finding the `claude` binary |
 | persistence | `Store.swift` | app config: selected model per backend, policy overrides, the declared endpoint, language |
 | shared | `Core.swift` | managed key list, paths, atomic `jsonWrite`, process helpers, masking, the string table |
 

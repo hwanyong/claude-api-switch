@@ -5,8 +5,10 @@
 A macOS menu bar app that repoints Claude Code between the official Anthropic API
 (OAuth subscription), Console API credits (`apiKeyHelper` backed by macOS Keychain),
 Hybrid mode (OAuth main chat + built-in `stdio` Console MCP agent for heavy tasks),
-LM Studio, a Strata engine, or one Anthropic-compatible endpoint you declare, and
-sizes a local context window to what your engine can actually keep in RAM.
+LM Studio, a Strata engine, oMLX, or one Anthropic-compatible endpoint you declare, and
+sizes a local context window to what your engine can actually keep in RAM. It also writes
+a Codex profile for oMLX, and its `local` command group lets another agent start a session
+on a local model.
 
 The part that is not just a switcher: it reads the engine's own log to measure how
 much KV cache fits in free memory and how fast the engine re-reads a cold prompt,
@@ -54,27 +56,29 @@ quarantine flag. Building from source skips all of it.
 
 ## What changes when you switch
 
-A switch touches one place: the `env` block of `~/.claude/settings.json`.
+A switch writes two places in `~/.claude/settings.json`: the `env` block and, when the backend
+has a key, the `apiKeyHelper` line. (Hybrid mode also adds one entry to `~/.claude.json`.)
 
 | Key | Owned by this app | On switch to a local endpoint | On switch back to official |
 | --- | --- | --- | --- |
 | `ANTHROPIC_BASE_URL` | yes | endpoint base, no trailing `/v1` | removed |
-| `ANTHROPIC_AUTH_TOKEN` | yes | endpoint key (`x-api-key` / Bearer) | removed |
-| `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | yes | the selected model id | removed |
+| `ANTHROPIC_AUTH_TOKEN` | yes | oMLX, and Strata or a custom endpoint with a key: removed. LM Studio: the stored token, or `lmstudio`. Strata or custom without a key: a placeholder that is not a key | removed |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | yes | the selected model id. oMLX: the tier models of its `settings.json` | removed |
 | `CLAUDE_CODE_ATTRIBUTION_HEADER` | yes | `0` (LM Studio's own recommendation) | removed |
 | `ANTHROPIC_API_KEY` | yes, remove-only | removed, so it cannot win precedence | removed |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | yes | the model's real `n_ctx` | removed |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | yes, only with `--hard` | the derived window, env form | removed |
-| `env` keys you added, and every top-level key | no | left alone | left alone |
+| `apiKeyHelper` (top-level) | the `backend-key <kind>` and `keychain-key` commands this app writes | `"<app>" backend-key <kind>` for oMLX, and for Strata or a custom endpoint with a key | removed; a helper of your own that was there before is restored |
+| other `env` keys and top-level keys | no | left alone | left alone |
 
-Re-verified on 2026-11-18 against an isolated config dir with a fixture user file:
+Re-verified on 2026-12-14 against an isolated config dir with a fixture user file, switching to
+a custom endpoint that has a key:
 
 ```
-top-level keys: ['env', 'hooks', 'model', 'permissions']
-env keys: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-           'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_MODEL',
-           'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_ATTRIBUTION_HEADER',
-           'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'MYPRESERVED']
+top-level keys: ['apiKeyHelper', 'env', 'hooks', 'model', 'permissions']
+env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+           'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
+           'CLAUDE_CODE_ATTRIBUTION_HEADER', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'MYPRESERVED']
 ```
 
 `MYPRESERVED` is the fixture's own `env` key. It survives.
@@ -138,6 +142,12 @@ Residency lines are read from the Strata engine's log. LM Studio and a declared
 loopback endpoint get the model-window bound and the cold re-read bound, and no
 resident-budget warning, because they do not produce the measurements.
 
+oMLX reports its own figures: `avg_prefill_tps` from `GET /api/status` (an average over every
+request since the server started) and `final_ceiling - current_model_memory` from
+`GET /health`. That difference is an upper bound of the KV budget: oMLX throttles prefill at
+about 90% of `final_ceiling`, and its buffer pool and prefill buffers use the same memory. The
+window follows the readings at the time the profile is written.
+
 ## In-session warning
 
 The session profile installs `claude-switch statusline` as Claude Code's `statusLine`
@@ -173,16 +183,92 @@ claude --settings "/tmp/ccdocs/profiles/custom.json"
   ⚠ engine residency not measured: no conversation-cache lines in the engine log
 ```
 
-The file is a complete Claude Code settings file (`env`, `autoCompactWindow`,
-`statusLine`, plus a `_ccswitch` block that records which numbers were used and when).
-It holds the endpoint key, so the mode is set on the temp file before the rename:
+The file is a complete Claude Code settings file (`env`, `apiKeyHelper`, `autoCompactWindow`,
+`statusLine`, plus a `_ccswitch` block that records which numbers were used and when). Claude
+Code merges it over your global settings key by key, so the profile writes every managed key it
+does not set as `""`. A global token, model or window therefore does not reach this session. The
+file holds no endpoint key when the backend is oMLX, or Strata or a custom endpoint with a key:
+`apiKeyHelper` is `claude-switch backend-key <kind>`, which reads the key when Claude Code asks
+for it. It is written with mode 0600:
 
 ```
--rw-------  1 uhd  wheel  917 /tmp/ccdocs/profiles/custom.json
+-rw-------  /tmp/ccdocs/profiles/custom.json
 ```
 
 Global and session scope stay independent: the global setting can stay on the official
 API while one terminal runs the local model.
+
+## oMLX
+
+oMLX owns its configuration. claude-switch reads `~/.omlx/settings.json` at each command and
+never writes it: host, port, `auth.api_key`, and the tier models `claude_code.opus_model`,
+`sonnet_model` and `haiku_model`. It starts no oMLX server.
+
+```sh
+claude-switch models omlx                  # model ids oMLX serves, with n_ctx
+claude-switch check omlx                   # one POST /v1/messages round trip
+claude-switch switch omlx                  # global: ~/.claude/settings.json
+claude-switch switch official              # and back
+claude-switch profile omlx                 # one terminal: opus tier model
+claude-switch profile omlx --tier sonnet   # one terminal: sonnet tier model
+claude-switch policy omlx                  # the derived context window
+```
+
+`--opus`, `--sonnet`, `--haiku` and `--model` replace a tier for that one profile. A global
+`switch omlx` writes the endpoint, model and window keys; the session profile additionally sets
+`API_TIMEOUT_MS`, `CLAUDE_CODE_AUTO_MODE_SERVER`, `permissions.deny` for `LSP` and
+`useAutoModeDuringPlan`.
+
+### Codex
+
+`claude-switch profile omlx --tool codex` writes `$CODEX_HOME/ccswitch-omlx.config.toml`
+(default `~/.codex`, mode 0600). Your `config.toml` is not touched. The file holds no key: Codex
+runs `claude-switch backend-key omlx` for it.
+
+```sh
+claude-switch profile omlx --tool codex --model Qwen4-35B-A3B-oQ8e-mtp   # an id `models omlx` lists
+codex -p ccswitch-omlx                     # interactive session
+codex exec -p ccswitch-omlx "Reply with the single word OK."
+```
+
+Without `--model` the model is oMLX's `integrations.codex_model`, else `default_model` of
+`GET /health`. Codex sessions are offered for oMLX only. Measured on 2026-12-14 with Codex
+0.177.4: on `Qwen4-35B-A3B-oQ4e-mtp` a `codex exec` turn that had to run a shell command did not
+finish in 3 of 3 runs, and a one-word reply ended with `max_output_tokens` in 1 of 1 run. On
+`Qwen4-35B-A3B-oQ8e-mtp` the shell command turn finished in 72 s and the one-word reply in 11 s.
+Which model the profile takes by default is not yet decided, so pass `--model`.
+
+## For agents: the `local` commands
+
+Copy the block below into an agent's instruction file (`CLAUDE.md`, `AGENTS.md`):
+
+```markdown
+## Local models through claude-switch
+
+1. `claude-switch local status --serving --json` lists the local backends that answer now,
+   with their models, context windows and load.
+2. `claude-switch local check omlx --json` sends one request and exits 0 when it succeeds.
+3. `claude-switch local command omlx --tool claude` writes the session profile and prints the
+   command line that starts Claude Code on it. It starts nothing.
+4. `claude-switch local run omlx --tool claude -p "Summarise README.md" -- --output-format json`
+   writes the profile and runs Claude Code. The exit code is the tool's.
+
+Exit codes of these commands: 0 success, 64 bad subcommand, kind, flag or value, 66 backend
+not installed or not declared, 69 backend not serving, 72 tool not installed or not offered on
+that backend, 73 profile file not written, 76 `local check` got a response that does not pass,
+77 the backend requires a key and none could be read.
+```
+
+With `--json` (or `--format json`) stdout holds exactly one JSON document, on success and on
+failure; its `schema_version` is 1. No output holds a key. `<kind>` is `omlx`, `lmstudio`,
+`strata` or `custom`. `--tool codex` works for `omlx` only.
+
+| Command | Writes | Sends |
+| --- | --- | --- |
+| `local status [--kind K] [--serving] [--json]` | nothing | discovery requests to each local backend |
+| `local command <kind> [--tool claude\|codex] [--mode interactive\|oneshot] [--format shell\|json]` | the session profile | discovery requests |
+| `local run <kind> [--tool claude\|codex] [-p PROMPT\|--stdin] [--cwd DIR] [-- tool args]` | the session profile | what the tool sends |
+| `local check <kind> [--tool api\|claude\|codex] [--model id] [--timeout S] [--json]` | the session profile when `--tool` is `claude` or `codex` | one request |
 
 ## Declaring an endpoint
 
@@ -225,42 +311,63 @@ to NEW claude sessions`, `⛔ Live token load 168%`. Endpoint rows: `✓ Officia
 rows: `Check status now ⌘R`, `Copy new-session command`, `Restore backup`,
 `Open settings.json`, `Open log`, `✓ Start at login`, `Quit ⌘Q`](docs/assets/menu.png)
 
+The screenshots above were captured before the menu was grouped, so their rows are flat. The
+menu now reads:
+
 | Item | Behaviour |
 | --- | --- |
-| Header lines | current backend, model and base, `new claude sessions only`, the last result, a token-load warning at 80 percent |
-| Official Claude API / LM Studio (Bionic) / Strata / Custom endpoint | switch; a check mark shows the current one, `(stopped)` marks an endpoint that does not answer |
-| Set custom endpoint…, Remove custom endpoint | address, key and model id dialog |
-| Model | detected models per backend with `n_ctx`, grouped by backend |
-| Context / compaction | derived window per backend with its reason, warnings, live token load, and three toggles: in-session warning, token load in the menu bar, let Claude Code pick the window (warn only); plus Rewrite session profiles now |
-| Server | Start or Stop LM Studio server (`lms`), Launch Strata app |
-| Check status now | `GET /v1/models` plus a real `POST /v1/messages` round trip |
-| Copy new-session command | `claude --settings ~/.claude/profiles/<kind>.json` onto the clipboard, per backend |
-| Restore backup | the 10 newest of the 20 backups kept on disk |
-| Open settings.json, Open log, Start at login (`SMAppService`), Quit | |
+| Header lines | current backend, model and base, the last result, a token-load warning at 80 percent |
+| Official Claude API | switch |
+| Console API Credit | full session or hybrid, their models, Copy new-session command, the `cc-ask` items, set and remove the key |
+| Local Engines | LM Studio, Strata and oMLX with `(serving)` or `(stopped)`; under oMLX its three tier models, any note from discovery, and two copy items (Claude Code, Codex); Model, Server, Context / compaction, and Copy new-session command (LM Studio, Strata) |
+| Custom endpoint | switch, models, Copy new-session command, set and remove the endpoint |
+| Check status now | runs detection again |
+| Tools & History | live token load, Restore backup (the 10 newest of the 20 kept), Open settings.json, Open log, install the CLI shortcuts |
+| Start at login (`SMAppService`), Quit | |
 
-The menu bar title is the `switch.2` SF Symbol with a coloured state dot; while a
-status check runs it shows `hourglass`.
+The oMLX copy items write the session profile and put the same line `local command` prints on
+the clipboard. They are disabled while oMLX is not serving, and the Codex one is also disabled
+when `codex` is not on `PATH`. A failure leaves the clipboard as it was and shows as the result
+line.
+
+The menu bar title is the `switch.2` SF Symbol with a coloured state dot (teal for oMLX); while an
+action runs it shows `hourglass`.
 
 ## CLI
 
-`claude-switch help` prints this:
+`claude-switch help` prints this (the Korean UI language prints it in Korean):
 
 ```
   status [--json]                  current backend + detection
   list                             supported backends
-  switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
+  switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom|omlx)
   ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
   sessions [--all] [--json]        list Claude Code session IDs for -s
   install-cli                      install cc-ask & claude-switch into ~/.local/bin
   console set [--key K|--stdin] [--model id]
                                    store Console API key in macOS Keychain
   console show | console clear     print status / remove Console API key
+  keychain-key                     (claude apiKeyHelper: print Keychain key)
+  backend-key omlx|strata|custom   (claude apiKeyHelper: print that backend's key from its own file)
+  mcp-server                       (claude stdio MCP server for hybrid mode)
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    declare one Anthropic-compatible endpoint
   custom show | custom clear       print / remove the declared endpoint
   models <kind>                    detected models (n_ctx / max_input_tokens)
   check <kind>                     POST /v1/messages round trip
   profile <kind> [--model id]      write a session profile + print its command
+  profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
+                                   tiers from oMLX settings.json; flags apply to this profile only
+  profile omlx --tool codex [--model id]
+                                   write $CODEX_HOME/ccswitch-omlx.config.toml for `codex -p ccswitch-omlx`
+  local status [--kind K] [--serving] [--json]
+                                   local backends for agents (JSON schema_version 1)
+  local command <kind> [--tool claude|codex] [--mode interactive|oneshot] [--format shell|json]
+                                   write the session profile, print the command (starts nothing)
+  local run <kind> [--tool claude|codex] [-p PROMPT|--stdin] [--cwd DIR] [-- tool args]
+                                   write the profile and exec the tool (exit code is the tool's)
+  local check <kind> [--tool api|claude|codex] [--model id] [--timeout S] [--json]
+                                   one round trip; exits 0, 64, 66, 69, 72, 73, 76, 77
   policy [kind] [flags] [--json]   auto-compact window / resident budget
                                    (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
   watch [--minutes N] [--json]     per-session context token load
@@ -288,6 +395,7 @@ Detection, per backend:
 | official | presence of the `Claude Safe Storage` keychain item, read-only, to report login state |
 | LM Studio | port from `lms server status`, then `~/.lmstudio/.internal/http-server-config.json`, then 1234. The stored config port and the listening port disagree on this machine (8234 stored, 1234 listening), so the stored value is only a hint. Default key `lmstudio` |
 | Strata | `~/.strata/data/native-instances/*.json` for host, port, key, model id and engine log path. A key is required: without one the server answers `authentication_error` |
+| oMLX | `~/.omlx/settings.json` (host, port, `auth.api_key`, tiers), then `GET /health` and `GET /v1/models/status`; present when that file or `/Applications/oMLX.app` exists |
 | custom | what you declared with `custom set` or the menu, probed live |
 
 ## Writing settings.json without losing anything
@@ -318,7 +426,7 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 
 | Rule | Where |
 | --- | --- |
-| An endpoint key appears only in the two files that need it to work: the `env` block of `settings.json` and the session profile (`0600`) | `envSet`, `writeProfileFile` |
+| The oMLX key, and a Strata or custom endpoint key, are not copied into `settings.json` or a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind>`, which reads the key from that backend's own file when asked. An LM Studio token you stored is written into `settings.json` and the profile | `sessionCredential`, `backendKey` |
 | The app's own log and config never hold it in plaintext: `logEvent` masks any field whose key contains `token` or `key` | `Core.swift` |
 | Menu and CLI print `first4…last4`, and `****` for keys of 8 characters or fewer | `maskSecret` |
 | The keychain is read once, read-only, to report whether you are logged in; it is never written | `check official`, `gatherStatus` |
@@ -329,7 +437,9 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 - A switch reaches new `claude` processes only. There is no way to change the environment of a process that is already running.
 - The resident KV budget is parsed from the Strata engine's log format. Other engines get the model-window and cold-read bounds only, and the app says `engine residency not measured` instead of estimating.
 - Context-window truth depends on the endpoint reporting `meta.n_ctx`. An endpoint that does not is warned about, and no window is published for it.
-- Session profiles replace the global `env` for that session (`claude --settings` semantics); they are not merged with it.
+- Claude Code merges a session profile over your global settings key by key. The profile blanks every managed key it does not set, but other `env` keys of your own stay in effect.
+- Codex sessions are offered for oMLX only; the other backends have not had a Codex turn run against them.
+- An LM Studio token you stored is still written into `settings.json` and the session profile.
 - A `.app` bundle is ad-hoc signed. Gatekeeper complains, and there is no notarization.
 - The Strata instance JSON format is reverse-engineered from files on disk; an app update can change it and detection will fail.
 
@@ -347,7 +457,8 @@ the quickest way to try a switch without a real model.
 | --- | --- |
 | `docs/01_findings.md` | the measurements the design rests on: where Claude Code reads its endpoint, what each local server actually answers, with the curl sessions that proved it |
 | `docs/02_design.md` | architecture, the safety procedure, the decisions taken and the stage plan |
-| `TESTING.md` | the executed test record |
+| `docs/04_omlx_codex_local_cli.md` | design of the oMLX backend, the Codex profile and the `local` command group |
+| `TESTING.md` | the executed test record and how to repeat it |
 | `SECURITY.md` | what the binary touches, and how secrets are handled |
 | `docs/assets/` | `menu.png` (the menu before a click), `switched.png` (the menu after one click), `demo.gif` (the same click, recorded). All three were captured on macOS 27 against an isolated instance whose `CLAUDE_CONFIG_DIR` was a fixture directory, with the English UI strings selected |
 

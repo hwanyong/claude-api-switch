@@ -4,7 +4,8 @@
 
 Claude Code가 붙는 API 대상을 메뉴바에서 전환하는 macOS 앱이다. 공식 Anthropic API(구독 OAuth),
 콘솔 API 크레딧(`apiKeyHelper` + macOS 키체인), 하이브리드 모드(메인 대화는 구독 OAuth 유지 + 무거운 작업은 내장 콘솔 MCP 에이전트 위임),
-LM Studio, Strata 엔진, 그리고 사용자가 선언한 Anthropic 호환 엔드포인트 여섯 곳 사이를 오가며, 로컬 엔진의 컨텍스트 창은 엔진이 실제로 RAM에 상주시킬 수 있는 분량에 맞춘다.
+LM Studio, Strata 엔진, oMLX, 그리고 사용자가 선언한 Anthropic 호환 엔드포인트의 일곱 가지 대상 사이를 오가며, 로컬 엔진의 컨텍스트 창은 엔진이 실제로 RAM에 상주시킬 수 있는 분량에 맞춘다.
+oMLX 에는 Codex 프로필도 만들고, `local` 명령 묶음으로 다른 에이전트가 로컬 모델 세션을 시작할 수 있다.
 
 전환 도구 이상인 부분은 여기 있다. 엔진 자기 로그에서 빈 RAM에 들어가는 KV 캐시 분량과
 콜드 프롬프트 재읽기 속도를 측정해, 그 두 값에서 나오는 컨텍스트 창을 settings.json에 쓴다.
@@ -49,30 +50,32 @@ Developer ID 서명과 공증이 없으므로, 다운로드본은 `install.sh` �
 
 ## 전환하면 무엇이 바뀌나
 
-전환이 건드리는 곳은 한 곳이다: `~/.claude/settings.json` 의 `env` 블록.
+전환은 `~/.claude/settings.json` 의 두 곳에 쓴다: `env` 블록과, 백엔드에 키가 있을 때의
+`apiKeyHelper` 줄. (하이브리드 모드는 `~/.claude.json` 에도 항목 하나를 더한다.)
 
 | 키 | 이 앱이 소유 | 로컬 엔드포인트로 전환 | 공식 API로 복귀 |
 | --- | --- | --- | --- |
 | `ANTHROPIC_BASE_URL` | 예 | 엔드포인트 주소, 끝의 `/v1` 없음 | 삭제 |
-| `ANTHROPIC_AUTH_TOKEN` | 예 | 엔드포인트 키(`x-api-key` / Bearer) | 삭제 |
-| `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | 예 | 고른 모델 id | 삭제 |
+| `ANTHROPIC_AUTH_TOKEN` | 예 | oMLX, 그리고 키가 있는 Strata · 커스텀 엔드포인트: 삭제. LM Studio: 저장한 토큰, 없으면 `lmstudio`. 키가 없는 Strata · 커스텀: 키가 아닌 자리표시 문자열 | 삭제 |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | 예 | 고른 모델 id. oMLX: `settings.json` 의 티어 모델 | 삭제 |
 | `CLAUDE_CODE_ATTRIBUTION_HEADER` | 예 | `0` (LM Studio 공식 권장값) | 삭제 |
 | `ANTHROPIC_API_KEY` | 예, 삭제만 | 삭제(우선순위를 빼앗기지 않기 위해) | 삭제 |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | 예 | 모델의 실제 `n_ctx` | 삭제 |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 예, `--hard` 일 때만 | 계산한 창을 env 형태로 | 삭제 |
-| 사용자가 추가한 `env` 키와 최상위 키 전부 | 아니오 | 그대로 | 그대로 |
+| `apiKeyHelper`(최상위) | 이 앱이 쓰는 `backend-key <kind>` 와 `keychain-key` 명령 | oMLX, 키가 있는 Strata · 커스텀: `"<app>" backend-key <kind>` | 삭제. 그 전에 있던 사용자의 helper 는 되돌린다 |
+| 그 밖의 `env` 키와 최상위 키 | 아니오 | 그대로 | 그대로 |
 
-2026-11-18 에 격리 config 디렉터리와 픽스처 사용자 파일로 다시 확인한 결과:
+2026-12-14 에 격리 config 디렉터리와 픽스처 사용자 파일로, 키가 있는 커스텀 엔드포인트로
+전환해 확인한 결과:
 
 ```
-top-level keys: ['env', 'hooks', 'model', 'permissions']
-env keys: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-           'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_MODEL',
-           'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_ATTRIBUTION_HEADER',
-           'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'MYPRESERVED']
+top-level keys: ['apiKeyHelper', 'env', 'hooks', 'model', 'permissions']
+env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+           'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
+           'CLAUDE_CODE_ATTRIBUTION_HEADER', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'MYPRESERVED']
 ```
 
-`MYPRESERVED` 는 픽스처가 넣은 사용자 `env` 키다. 살아 남는다.
+`MYPRESERVED` 는 픽스처가 넣은 사용자 `env` 키다. 전환 뒤에도 남는다.
 
 전환은 **새로 시작하는** `claude` 프로세스에만 적용된다. 이미 실행 중인 세션은 시작할 때의
 환경을 유지한다. 메뉴 머리줄이 그 사실을 적는다.
@@ -131,6 +134,11 @@ residency 줄은 Strata 엔진 로그에서 산다. LM Studio와 루프백 커�
 모델 창 경계와 콜드 재읽기 경계만 받고 상주 예산 경고를 받지 않는다. 그 두 엔진은
 근거가 되는 측정을 내놓지 않는다.
 
+oMLX 는 자기 수치를 보고한다: `GET /api/status` 의 `avg_prefill_tps`(서버 시작 뒤 모든 요청의
+평균)와 `GET /health` 의 `final_ceiling - current_model_memory` 다. 이 차는 KV 예산의
+상한이다. oMLX 는 `final_ceiling` 의 약 90% 에서 prefill 을 조이고, buffer pool 과 prefill
+버퍼가 같은 메모리를 쓴다. 창은 프로필을 쓰는 시점의 수치를 따른다.
+
 ## 세션 안의 경고
 
 세션 프로파일이 Claude Code의 `statusLine` 명령으로 `claude-switch statusline` 을 넣는다.
@@ -165,16 +173,92 @@ claude --settings "/tmp/ccdocs/profiles/custom.json"
   ⚠ engine residency not measured: no conversation-cache lines in the engine log
 ```
 
-파일은 완전한 Claude Code settings 파일이다(`env`, `autoCompactWindow`, `statusLine`,
-그리고 어떤 값을 썼는지 남기는 `_ccswitch` 블록). 엔드포인트 키가 들어가므로 파일
-모드는 rename 전에 임시 파일에 지정한다:
+파일은 완전한 Claude Code settings 파일이다(`env`, `apiKeyHelper`, `autoCompactWindow`,
+`statusLine`, 그리고 어떤 값을 썼는지 남기는 `_ccswitch` 블록). Claude Code 는 이 파일을 전역
+settings 위에 키 단위로 겹치므로, 프로필은 자기가 정하지 않는 관리 키를 모두 `""` 로 쓴다.
+그래서 전역의 토큰 · 모델 · 창 값이 이 세션에 적용되지 않는다. 백엔드가 oMLX 이거나 키가 있는
+Strata · 커스텀 엔드포인트면 파일에 엔드포인트 키가 없다. `apiKeyHelper` 가
+`claude-switch backend-key <kind>` 이고, Claude Code 가 요청할 때 그 명령이 키를 읽는다.
+파일 모드는 0600 이다:
 
 ```
--rw-------  1 uhd  wheel  917 /tmp/ccdocs/profiles/custom.json
+-rw-------  /tmp/ccdocs/profiles/custom.json
 ```
 
 전역 전환과 세션 범위는 서로 독립이다. 전역은 공식 API에 두고 한 터미널만 로컬 모델로
 돌릴 수 있다.
+
+## oMLX
+
+oMLX 설정의 주인은 oMLX 다. claude-switch 는 명령마다 `~/.omlx/settings.json` 을 읽고 쓰지
+않는다: host, port, `auth.api_key`, 티어 모델 `claude_code.opus_model` · `sonnet_model` ·
+`haiku_model`. oMLX 서버를 시작하지 않는다.
+
+```sh
+claude-switch models omlx                  # oMLX 가 서비스하는 모델 id 와 n_ctx
+claude-switch check omlx                   # POST /v1/messages 왕복 한 번
+claude-switch switch omlx                  # 전역: ~/.claude/settings.json
+claude-switch switch official              # 되돌리기
+claude-switch profile omlx                 # 한 터미널: opus 티어 모델
+claude-switch profile omlx --tier sonnet   # 한 터미널: sonnet 티어 모델
+claude-switch policy omlx                  # 계산한 컨텍스트 창
+```
+
+`--opus` · `--sonnet` · `--haiku` · `--model` 은 그 프로필 하나에서만 티어를 바꾼다. 전역
+`switch omlx` 는 엔드포인트 · 모델 · 창 키를 쓰고, 세션 프로필은 여기에 `API_TIMEOUT_MS`,
+`CLAUDE_CODE_AUTO_MODE_SERVER`, `LSP` 를 막는 `permissions.deny`, `useAutoModeDuringPlan` 을
+더 쓴다.
+
+### Codex
+
+`claude-switch profile omlx --tool codex` 는 `$CODEX_HOME/ccswitch-omlx.config.toml`
+(기본 `~/.codex`, 모드 0600)을 쓴다. 사용자의 `config.toml` 은 바꾸지 않는다. 파일에 키가
+없다. Codex 가 `claude-switch backend-key omlx` 를 실행해 키를 얻는다.
+
+```sh
+claude-switch profile omlx --tool codex --model Qwen4-35B-A3B-oQ8e-mtp   # `models omlx` 가 낸 id
+codex -p ccswitch-omlx                     # 대화형 세션
+codex exec -p ccswitch-omlx "Reply with the single word OK."
+```
+
+`--model` 이 없으면 oMLX 의 `integrations.codex_model`, 그것도 없으면 `GET /health` 의
+`default_model` 이다. Codex 세션은 oMLX 에만 제공한다. 2026-12-14 Codex 0.177.4 로 측정한
+결과: `Qwen4-35B-A3B-oQ4e-mtp` 에서는 shell 명령을 실행해야 하는 `codex exec` 턴이 3회 중
+3회 끝나지 않았고, 한 낱말 답변도 1회 중 1회가 `max_output_tokens` 로 끝났다.
+`Qwen4-35B-A3B-oQ8e-mtp` 에서는 shell 명령 턴이 72초, 한 낱말 답변이 11초에 끝났다. 프로필이
+기본으로 고를 모델은 아직 정하지 않았으므로 `--model` 을 준다.
+
+## 에이전트용: `local` 명령
+
+아래 블록을 에이전트의 지시 파일(`CLAUDE.md`, `AGENTS.md`)에 복사해 넣는다:
+
+```markdown
+## claude-switch 로 로컬 모델 쓰기
+
+1. `claude-switch local status --serving --json`: 지금 응답하는 로컬 백엔드와 모델, 컨텍스트 창,
+   부하를 낸다.
+2. `claude-switch local check omlx --json`: 요청 하나를 보내고 성공하면 종료 코드 0 이다.
+3. `claude-switch local command omlx --tool claude`: 세션 프로필을 쓰고 그 모델로 Claude Code 를
+   시작하는 명령 줄을 출력한다. 아무것도 시작하지 않는다.
+4. `claude-switch local run omlx --tool claude -p "Summarise README.md" -- --output-format json`:
+   프로필을 쓰고 Claude Code 를 실행한다. 종료 코드는 도구의 것이다.
+
+이 명령들의 종료 코드: 0 성공, 64 잘못된 하위 명령 · kind · 옵션 · 값, 66 백엔드가 설치 또는
+선언되어 있지 않음, 69 백엔드가 응답하지 않음, 72 도구가 설치되어 있지 않거나 그 백엔드에
+제공하지 않음, 73 프로필 파일을 쓰지 못함, 76 `local check` 가 받은 응답이 통과하지 못함,
+77 백엔드가 키를 요구하는데 읽지 못함.
+```
+
+`--json`(또는 `--format json`)을 주면 성공과 실패 모두 stdout 에 JSON 문서 하나만 나오고 그
+`schema_version` 은 1 이다. 어느 출력에도 키가 없다. `<kind>` 는 `omlx` · `lmstudio` ·
+`strata` · `custom` 이다. `--tool codex` 는 `omlx` 에서만 된다.
+
+| 명령 | 쓰는 파일 | 보내는 요청 |
+| --- | --- | --- |
+| `local status [--kind K] [--serving] [--json]` | 없음 | 로컬 백엔드마다 감지 요청 |
+| `local command <kind> [--tool claude\|codex] [--mode interactive\|oneshot] [--format shell\|json]` | 세션 프로필 | 감지 요청 |
+| `local run <kind> [--tool claude\|codex] [-p PROMPT\|--stdin] [--cwd DIR] [-- 도구 인자]` | 세션 프로필 | 도구가 보내는 것 |
+| `local check <kind> [--tool api\|claude\|codex] [--model id] [--timeout S] [--json]` | `--tool` 이 `claude` · `codex` 일 때 세션 프로필 | 요청 하나 |
 
 ## 엔드포인트 선언
 
@@ -215,48 +299,67 @@ lines in the engine log`. 체크 표시는 `Custom endpoint`에 있고 `Official
 `Server`. 부가기능 항목: `Check status now ⌘R`, `Copy new-session command`, `Restore backup`,
 `Open settings.json`, `Open log`, `✓ Start at login`, `Quit ⌘Q`](docs/assets/menu.png)
 
+위 화면은 메뉴를 묶음으로 나누기 전에 찍어 항목이 한 줄씩 나열되어 있다. 지금 메뉴는 다음과 같다:
+
 | 항목 | 동작 |
 | --- | --- |
-| 머리줄 | 현재 백엔드·모델·주소, `새로 시작하는 세션부터 적용됩니다`, 마지막 작업 결과, 토큰 부하 80퍼센트 경고 |
-| Official Claude API / LM Studio (Bionic) / Strata / Custom endpoint | 전환. 현재 항목에 체크, 응답하지 않는 엔드포인트에 `(stopped)` |
-| Set custom endpoint…, Remove custom endpoint | 주소·키·모델 id 입력 창 |
-| Model | 백엔드별로 감지한 모델을 `n_ctx` 와 함께 묶어 표시 |
-| Context / compaction | 백엔드별 계산 창과 근거, 경고, 실시간 토큰 부하, 스위치 세 개(세션 내 경고, 메뉴바 토큰 표시, 창을 Claude Code에 맡김), `Rewrite session profiles now` |
-| Server | LM Studio 서버 시작/중지(`lms`), Strata 앱 실행 |
-| Check status now | `GET /v1/models` 뒤에 실제 `POST /v1/messages` 왕복 |
-| Copy new-session command | 백엔드별로 `claude --settings ~/.claude/profiles/<kind>.json` 을 클립보드에 |
-| Restore backup | 디스크에 남은 20개 중 최근 10개 |
-| Open settings.json, Open log, Start at login(`SMAppService`), Quit | |
+| 머리줄 | 현재 백엔드 · 모델 · 주소, 마지막 작업 결과, 토큰 부하 80퍼센트 경고 |
+| Official Claude API | 전환 |
+| Console API Credit | 전체 세션 · 하이브리드 전환, 그 모델 선택, Copy new-session command, `cc-ask` 항목, API 키 설정 · 삭제 |
+| Local Engines | LM Studio · Strata · oMLX 를 `(serving)` 또는 `(stopped)` 와 함께 표시. oMLX 아래에 티어 모델 세 개, 감지가 남긴 note, 복사 항목 두 개(Claude Code, Codex). 그 아래에 Model, Server, Context / compaction, Copy new-session command(LM Studio, Strata) |
+| Custom endpoint | 전환, 모델 선택, Copy new-session command, 엔드포인트 설정 · 삭제 |
+| Check status now | 감지를 다시 실행 |
+| Tools & History | 실시간 토큰 부하, Restore backup(남은 20개 중 최근 10개), Open settings.json, Open log, CLI 단축 명령 설치 |
+| Start at login(`SMAppService`), Quit | |
 
-메뉴바 자리는 `switch.2` SF Symbol이고 상태 점이 뒤따른다. 상태 점검이 도는 동안에는
+oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력하는 것과 같은 줄을 클립보드에
+넣는다. oMLX 가 응답하지 않으면 비활성이고, Codex 항목은 `codex` 가 `PATH` 에 없어도
+비활성이다. 실패하면 클립보드를 바꾸지 않고 결과 줄에 표시한다.
+
+메뉴바 자리는 `switch.2` SF Symbol이고 상태 점이 뒤따른다(oMLX 는 teal). 작업이 도는 동안에는
 `hourglass` 로 바뀐다.
 
 ## CLI
 
-`claude-switch help` 출력:
+`claude-switch help` 출력(UI 언어가 한국어일 때. 영어일 때는 영어로 나온다):
 
 ```
-  status [--json]                  current backend + detection
-  list                             supported backends
-  switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom)
-  ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
-  sessions [--all] [--json]        list Claude Code session IDs for -s
-  install-cli                      install cc-ask & claude-switch into ~/.local/bin
+  status [--json]                  현재 백엔드 + 감지 결과
+  list                             지원 백엔드
+  switch <kind> [--model id|auto]  전역 전환 (official|console|hybrid|lmstudio|strata|custom|omlx)
+  ask [-s <세션ID>] "<질문>"       특정 세션 단발 콘솔 크레딧 질문 (별칭: cc-ask)
+  sessions [--all] [--json]        세션 ID 목록 조회 (-s 지정용)
+  install-cli                      ~/.local/bin 에 cc-ask · claude-switch 설치
   console set [--key K|--stdin] [--model id]
-                                   store Console API key in macOS Keychain
-  console show | console clear     print status / remove Console API key
+                                   콘솔 API 키를 macOS 키체인에 저장
+  console show | console clear     콘솔 API 키 상태 출력 / 삭제
+  keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
+  backend-key omlx|strata|custom   (claude apiKeyHelper: 그 백엔드 파일의 키 출력)
+  mcp-server                       (하이브리드 모드용 stdio MCP 서버)
   custom set --base URL [--token K] [--model id] [--title NAME]
-                                   declare one Anthropic-compatible endpoint
-  custom show | custom clear       print / remove the declared endpoint
-  models <kind>                    detected models (n_ctx / max_input_tokens)
-  check <kind>                     POST /v1/messages round trip
-  profile <kind> [--model id]      write a session profile + print its command
-  policy [kind] [flags] [--json]   auto-compact window / resident budget
+                                   Anthropic 호환 엔드포인트 하나 선언
+  custom show | custom clear       선언된 엔드포인트 출력 / 삭제
+  models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
+  check <kind>                     POST /v1/messages 왕복 확인
+  profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
+  profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
+                                   티어는 oMLX settings.json 에서 읽음, 플래그는 이 프로파일에만 적용
+  profile omlx --tool codex [--model id]
+                                   `codex -p ccswitch-omlx` 용 $CODEX_HOME/ccswitch-omlx.config.toml 생성
+  local status [--kind K] [--serving] [--json]
+                                   에이전트용 로컬 백엔드 보고 (JSON schema_version 1)
+  local command <kind> [--tool claude|codex] [--mode interactive|oneshot] [--format shell|json]
+                                   세션 프로필을 쓰고 시작 명령을 출력 (아무것도 시작하지 않음)
+  local run <kind> [--tool claude|codex] [-p PROMPT|--stdin] [--cwd DIR] [-- 도구 인자]
+                                   프로필을 쓰고 도구를 exec (종료 코드는 도구의 것)
+  local check <kind> [--tool api|claude|codex] [--model id] [--timeout S] [--json]
+                                   왕복 요청 한 번. 종료 코드 0, 64, 66, 69, 72, 73, 76, 77
+  policy [kind] [flags] [--json]   auto-compact 창/상주 예산
                                    (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
-  watch [--minutes N] [--json]     per-session context token load
-  statusline                       (claude statusLine hook: stdin JSON -> one line)
-  backups                          backup list
-  restore <file|latest>            restore a backup
+  watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하
+  statusline                       (claude statusLine 훅: stdin JSON → 한 줄)
+  backups                          백업 목록
+  restore <file|latest>            백업 복원
 ```
 
 멀티 세션 환경에서 특정 세션 ID(전체 UUID 또는 고유 앞자리)를 지정해 콘솔 크레딧(`-p` 단발 호출)으로 질문하려면 `install.sh` 또는 `claude-switch install-cli`가 `~/.local/bin`에 설치하는 `cc-ask` 단축 명령을 쓴다:
@@ -278,6 +381,7 @@ cc-ask -s 17c91624 -f "읽기 전용 질문"       # 원본 세션 기록을 수
 | official | 키체인 항목 `Claude Safe Storage` 유무로 로그인 상태를 표시(읽기 전용) |
 | LM Studio | 포트는 `lms server status` → `~/.lmstudio/.internal/http-server-config.json` → 1234 순서. 이 기계에서는 저장된 포트(8234)와 실제 청취 포트(1234)가 어긋나 있어서 저장값은 참고만 한다. 기본 키 `lmstudio` |
 | Strata | `~/.strata/data/native-instances/*.json` 에서 host, port, 키, 모델 id, 엔진 로그 경로를 읽는다. 키가 필수: 없으면 서버가 `authentication_error` 로 답한다 |
+| oMLX | `~/.omlx/settings.json`(host, port, `auth.api_key`, 티어)을 읽고 `GET /health` 와 `GET /v1/models/status` 를 보낸다. 그 파일이나 `/Applications/oMLX.app` 이 있으면 설치된 것으로 본다 |
 | custom | `custom set` 이나 메뉴로 선언한 값을 실시간으로 프로브 |
 
 ## settings.json을 잃지 않고 쓰기
@@ -308,7 +412,7 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 
 | 규칙 | 코드 위치 |
 | --- | --- |
-| 엔드포인트 키는 동작에 필요한 두 파일에만 들어간다: settings.json의 `env` 블록, 세션 프로파일(`0600`) | `envSet`, `writeProfileFile` |
+| oMLX 키, Strata · 커스텀 엔드포인트 키는 `settings.json` 과 프로필에 복사하지 않는다. `apiKeyHelper`(Codex 는 `auth.command`)가 `claude-switch backend-key <kind>` 를 실행하고, 그 명령이 요청 시점에 그 백엔드의 파일에서 키를 읽는다. 저장한 LM Studio 토큰은 `settings.json` 과 프로필에 적힌다 | `sessionCredential`, `backendKey` |
 | 이 앱의 로그와 config에는 평문으로 남기지 않는다: `logEvent` 는 키 이름에 `token` 이나 `key` 가 들어간 필드를 마스킹한다 | `Core.swift` |
 | 메뉴와 CLI는 `first4…last4`, 8자 이하는 `****` 로 출력한다 | `maskSecret` |
 | 키체인은 로그인 상태를 알려고 한 번 읽기만 하고 쓰지 않는다 | `check official`, `gatherStatus` |
@@ -319,7 +423,9 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 - 전환은 새 `claude` 프로세스에만 적용된다. 이미 도는 프로세스의 환경을 바꿀 방법은 없다.
 - 상주 KV 예산은 Strata 엔진 로그 규식을 파싱해 얻는다. 다른 엔진에는 모델 창 경계와 콜드 재읽기 경계만 적용하고, 어림 대신 `engine residency not measured` 라고 적는다.
 - 컨텍스트 창 진실은 엔드포인트가 `meta.n_ctx` 를 보고하는지에 달려 있다. 보고하지 않는 엔드포인트는 경고하고 창을 쓰지 않는다.
-- 세션 프로파일은 그 세션의 전역 `env` 를 대체한다(`claude --settings` 동작). 병합되지 않는다.
+- Claude Code 는 세션 프로필을 전역 settings 위에 키 단위로 겹친다. 프로필은 정하지 않는 관리 키를 비우지만, 사용자가 추가한 다른 `env` 키는 적용된 채로 남는다.
+- Codex 세션은 oMLX 에만 제공한다. 다른 백엔드에는 Codex 턴을 돌려 보지 않았다.
+- 저장한 LM Studio 토큰은 아직 `settings.json` 과 세션 프로필에 적힌다.
 - `.app` 번들은 ad-hoc 서명이다. Gatekeeper가 막고, 공증은 없다.
 - Strata 인스턴스 JSON 규식은 디스크의 파일에서 역공학한 것이다. 앱 갱신으로 규식이 바뀌면 감지가 실패한다.
 
@@ -337,7 +443,8 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 | --- | --- |
 | `docs/01_findings.md` | 설계가 기대는 실측. Claude Code가 API 대상을 어디서 읽는지, 각 로컬 서버가 실제로 무엇에 응답하는지, 그것을 입증한 curl 세션 |
 | `docs/02_design.md` | 구조, 쓰기 안전 절차, 내린 결정, 단계 계획 |
-| `TESTING.md` | 실행한 시험 기록 |
+| `docs/04_omlx_codex_local_cli.md` | oMLX 백엔드, Codex 프로필, `local` 명령 묶음의 설계 |
+| `TESTING.md` | 실행한 시험 기록과 다시 실행하는 절차 |
 | `SECURITY.md` | 바이너리가 건드리는 자원과 시크릿 처리 |
 | `docs/assets/` | `menu.png`(클릭 전의 메뉴), `switched.png`(클릭 한 번 뒤의 메뉴), `demo.gif`(같은 클릭을 녹화한 것). 셋 모두 macOS 27에서 격리 인스턴스를 상대로 찍었다. 그 인스턴스의 `CLAUDE_CONFIG_DIR`는 픽스처 디렉터리였고, UI 문자열은 영어로 선택한 상태였다 |
 

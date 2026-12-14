@@ -11,10 +11,12 @@ Do not open a public issue for a vulnerability.
 
 | Resource | Access | Where |
 | --- | --- | --- |
-| `~/.claude/settings.json` | read, and writes only inside the `env` block (plus managed `apiKeyHelper` when switching to/from `console`) | `SettingsEditor.swift` |
+| `~/.claude/settings.json` | read, and writes only inside the `env` block and the managed `apiKeyHelper` | `SettingsEditor.swift` |
 | `~/.claude.json` | read, and adds/removes only its own `mcpServers["console-credit"]` entry (`mcp-server`) when switching to/from `hybrid` | `SettingsEditor.swift` |
 | `~/.claude/.ccswitch.lock` | create, `flock` exclusive lock | `SettingsEditor.swift` |
 | `~/.claude/profiles/<kind>.json` | create with mode `0600` | `Engine.swift` |
+| `$CODEX_HOME/ccswitch-omlx.config.toml` (default `~/.codex`) | create with mode `0600`; Codex's `config.toml` is not written | `CodexProfile.swift` |
+| `~/.omlx/settings.json`, `~/.omlx/logs/server.log` | read: host, port, `auth.api_key`, tier models, and the KV size per token from the log | `Discovery.swift` |
 | `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, and up to 20 backups | `Core.swift` (`Paths`) |
 | macOS keychain | read-only lookup of `Claude Safe Storage` (official login state); read/write/delete of `ClaudeAPISwitch.console` when you set or remove a Console API key | `Core.swift`, `Engine.swift`, `CLI.swift` |
 | `~/.strata/data/native-instances/*.json` | read: host, port, api key, model id, engine log path | `Discovery.swift` |
@@ -23,16 +25,22 @@ Do not open a public issue for a vulnerability.
 | The engine log named in the Strata instance JSON | read the tail for residency lines | `Policy.swift` |
 
 No network server is opened. Outbound requests go only to the endpoints this app
-detects or you declared, on `GET /v1/models` and `POST /v1/messages`.
+detects or you declared, and to the Console API for the `console` and `hybrid` modes. Detection
+sends `GET /health`, `GET /v1/models`, and for oMLX `GET /v1/models/status` and
+`GET /api/status`. `check` and `local check` send one `POST /v1/messages`; `local status` sends an
+empty body to `POST /v1/messages` and `POST /v1/responses` to see whether the routes exist.
 
 ## Secret handling
 
 | Rule | Implementation |
 | --- | --- |
-| An endpoint key is written only where Claude Code needs it to work: for local/custom endpoints, the `env` block of `~/.claude/settings.json` and the session profile; for `console`, the key stays in macOS Keychain (`ClaudeAPISwitch.console`) and `settings.json` / `console.json` carries only `"apiKeyHelper": "\"…/claude-switch\" keychain-key"` | `Core.swift`, `Engine.swift` |
-| A key never enters the app's own config, log or menu text in plaintext. `logEvent` masks any field whose key contains `token` or `key`; the menu and `status` print `maskSecret` output (`first4…last4`, `****` for 8 characters or fewer) | `Core.swift` |
-| The session profile carries a key, so the mode is set on the temp file before the rename: `0600` from the first byte, never briefly world readable | `jsonWrite(_::_:fileMode:)` in `Core.swift` |
-| `ANTHROPIC_API_KEY` is removed on every switch to a local endpoint, so a leftover key cannot win the precedence fight against `ANTHROPIC_AUTH_TOKEN` | `switchTo` in `Engine.swift` |
+| `settings.json`, the session profiles and the Codex profile hold no oMLX key and no key of a Strata or custom endpoint. Claude Code runs `"apiKeyHelper": "\"…/claude-switch\" backend-key <kind>"` (Codex runs the same command through `auth.command`), and the command reads the key when it is asked: oMLX from `~/.omlx/settings.json` `auth.api_key`, Strata from its instance file, custom from the app config | `sessionCredential`, `backendKey` in `Engine.swift`, `CodexProfile.swift` |
+| For `console` the key stays in macOS Keychain (`ClaudeAPISwitch.console`) and `settings.json` / `console.json` carries `"apiKeyHelper": "\"…/claude-switch\" keychain-key"` | `Core.swift`, `Engine.swift` |
+| A Strata or custom endpoint without a key gets a placeholder `ANTHROPIC_AUTH_TOKEN`, the kind's name | `sessionCredential` |
+| An LM Studio token you stored is written into the `env` block of `settings.json` and into the session profile | `sessionCredential` |
+| The custom endpoint key and the LM Studio token you enter are stored in plaintext in the app's own `config.json`. No key is written to the log or the menu text: `logEvent` masks any field whose key contains `token` or `key`; the menu and `status` print `maskSecret` output (`first4…last4`, `****` for 8 characters or fewer) | `Store.swift`, `Core.swift` |
+| A session profile can carry a token, so the mode is set on the temp file before the rename: `0600` from the first byte, never briefly world readable | `jsonWrite(_::_:fileMode:)` in `Core.swift` |
+| `ANTHROPIC_API_KEY` is removed on every switch to a local endpoint, and a session profile writes every managed key it does not set as `""`, so a leftover key or token in the global settings is not used | `switchTo`, `writeProfileFile` in `Engine.swift` |
 
 ## Trust model
 
@@ -50,7 +58,7 @@ trust a downloaded binary.
 
 - It will not modify a `settings.json` that fails to parse. It refuses and leaves
   the file untouched (verified: exit code 1, unchanged file checksum).
-- It will not touch any key outside `env` (except its own `"apiKeyHelper"` entry containing `keychain-key` when switching to or away from `console`; a user-supplied `apiKeyHelper` is never removed). A write that changes top-level keys
+- It will not touch any key outside `env` (except `"apiKeyHelper"`: it writes its own `keychain-key` or `backend-key` command there, keeps your own helper aside while it does so, and puts it back afterwards). A write that changes top-level keys
   such as `hooks`, `model` or `permissions` is a bug: report it.
 - It will not run a status line that can kill your session: `statuslineMain`
   always returns 0 (`Watch.swift`).

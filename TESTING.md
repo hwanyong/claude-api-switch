@@ -112,6 +112,7 @@ then the built binary. The real `~/.claude/settings.json` was not touched; the a
 ## G. Reproducing any of it
 
 ```sh
+export CLAUDE_SWITCH_APPSUPPORT_DIR=/tmp/ccswitch-e2e/app
 python3 tests/echo_server.py 19311 &
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch custom set --base http://127.0.0.1:19311
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch check custom
@@ -121,7 +122,117 @@ CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude --settings /tmp/ccswitch-e2e/profiles
 # expect ECHO_OK echo-model
 ```
 
-Every command above aims at `/tmp/ccswitch-e2e`, so it cannot touch a real `~/.claude`.
+Every command above aims at `/tmp/ccswitch-e2e`, so it writes neither the real `~/.claude` nor
+the app's own `config.json`. Section I lists every variable that redirects a path.
+
+## I. Isolating a run
+
+Each variable below replaces one path or address. `Core.swift` `Paths` reads them.
+
+| Variable | Replaces | Without it |
+| --- | --- | --- |
+| `CLAUDE_CONFIG_DIR` | the folder of `settings.json`, `profiles/`, `.claude.json` | `~/.claude`, `~/.claude.json` |
+| `CLAUDE_SWITCH_APPSUPPORT_DIR` | the app's `config.json`, `backups/`, `switch.jsonl` | `~/Library/Application Support/ClaudeAPISwitch` |
+| `CLAUDE_SWITCH_OMLX_HOME` | oMLX's `settings.json` and `logs/server.log` | `~/.omlx` |
+| `CODEX_HOME` | where the Codex profile is written | `~/.codex` |
+| `CLAUDE_SWITCH_STRATA_INSTANCES` | the folder of Strata instance files | `~/.strata/data/native-instances` |
+| `CLAUDE_SWITCH_KEYCHAIN_FILE` | the Keychain item of the Console key, with a file | the login Keychain |
+| `CLAUDE_SWITCH_CONSOLE_BASE` | the Console API address | `https://api.anthropic.com` |
+
+An empty string is not treated as unset: `CLAUDE_SWITCH_OMLX_HOME=""` makes the path `""`, so give
+every variable a real folder. LM Studio's files under `~/.lmstudio` have no variable;
+claude-switch only reads them, and `lms server start` acts on the real server.
+
+A run that writes files sets at least the first four.
+
+## J. Scripts that run a built executable
+
+None of them is a unit test. Each takes the path of a built `claude-switch`, works in a temporary
+folder, and prints no key value.
+
+| Script | Usage | What it prints |
+| --- | --- | --- |
+| `tests/probe_backend_key.sh` | `zsh tests/probe_backend_key.sh <binary>` | per case of `backend-key`: exit code, stdout bytes, stderr bytes, how often the expected key and the fake key occur. One case reads the real `~/.omlx/settings.json`, read only |
+| `tests/probe_apikeyhelper.py` | `python3 -I tests/probe_apikeyhelper.py <binary> <label>` | per switching sequence: the `apiKeyHelper` left in `settings.json`, the one saved in the app config, and whether the other keys survived |
+| `tests/mock_omlx.py` | `python3 -I tests/mock_omlx.py <port> <key file>` | serves `GET /health`, `/v1/models/status`, `/api/status` from `tests/mock_omlx_*.json` and answers 400 to the two route probes |
+
+To point claude-switch at the mock, write a `settings.json` into a temporary folder and pass that
+folder as `CLAUDE_SWITCH_OMLX_HOME`. The key file holds the same string as `auth.api_key`:
+
+```json
+{"server": {"host": "127.0.0.1", "port": 18080},
+ "auth": {"api_key": "test-key"},
+ "claude_code": {"mode": "local",
+                 "opus_model": "Qwen4-35B-A3B-oQ8e-mtp",
+                 "sonnet_model": "Qwen4-35B-A3B-oQ4e-mtp",
+                 "haiku_model": "Qwen4-35B-A3B-oQ4e-mtp"}}
+```
+
+## K. The menu bar menu, on the Mac mini
+
+The procedure card k24 used for the oMLX items. It runs on the Mac mini, never on the Mac whose
+screen is in use. Card k25 did not repeat it.
+
+1. Build on the Mac Studio (`CCSWITCH_BUILD_DIR=~/Library/Developer/claude-switch-build zsh
+   dist/build_app.sh`) and copy the `.app`, `tests/mock_omlx.py` and `tests/mock_omlx_*.json`
+   into a folder made with `mktemp -d` on the Mac mini (`$T` below).
+2. In `$T`: `omlx/settings.json` as in section J, the key file `testkey`, an empty `strata/`
+   folder, and `bin/codex`, a script that answers `--version`, so the Codex item is enabled
+   without a real Codex.
+3. Take a vmq turn for the Mac mini desktop (skill `vmq:queue`).
+4. Start the mock and the app:
+
+   ```sh
+   python3 -I $T/mock_omlx.py 18080 $T/testkey &
+   open -n -g --env CLAUDE_CONFIG_DIR=$T/cfg --env CLAUDE_SWITCH_APPSUPPORT_DIR=$T/app \
+     --env CLAUDE_SWITCH_OMLX_HOME=$T/omlx --env CODEX_HOME=$T/codex \
+     --env CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata --env CLAUDE_SWITCH_KEYCHAIN_FILE=$T/keychain.json \
+     --env PATH=$T/bin:/usr/bin:/bin:/opt/homebrew/bin $T/ClaudeAPISwitch.app
+   ```
+
+5. Read and click the menu with System Events UI scripting. `cua-driver` answered
+   `ax_unresolved` for the status item's menu. With the menu open, this chooses the item of
+   "Local Engines" whose name contains the second argument (`osascript clickcopy.applescript
+   <pid> "Claude Code"`):
+
+   ```applescript
+   on run argv
+   	set thePid to (item 1 of argv) as integer
+   	set part to item 2 of argv
+   	tell application "System Events"
+   		tell (first process whose unix id is thePid)
+   			set sm to menu 1 of menu bar item 1 of menu bar 2
+   			set loc to menu 1 of (first menu item of sm whose name starts with "Local Engines")
+   			set mi to first menu item of loc whose name contains part
+   			click mi
+   			return name of mi
+   		end tell
+   	end tell
+   end run
+   ```
+
+6. Save the clipboard before the copy items and restore it afterwards. For the failure case stop
+   the mock: the item reads `(stopped)` and both copy items are disabled.
+7. Quit the app and the mock, delete `$T`, `vmq release`. Screenshots show the Mac mini desktop,
+   so they are not committed.
+
+## L. 2026-12-14, oMLX, Codex and the `local` group (card k25)
+
+Run on the Mac Studio against the real oMLX 0.8.6rc2, with `CLAUDE_CONFIG_DIR`,
+`CLAUDE_SWITCH_APPSUPPORT_DIR`, `CLAUDE_SWITCH_OMLX_HOME` (a copy of `settings.json`) and
+`CODEX_HOME` set to temporary folders. The key occurred 0 times in every output
+(`grep -c -F -f <key file>`).
+
+| What was run | Result |
+| --- | --- |
+| `models omlx`, `check omlx`, `policy omlx` | exit code 0; `oMLX: OK (HTTP 200) model=Qwen4-35B-A3B-oQ8e-mtp` |
+| `switch omlx`, `switch official` | exit code 0; `apiKeyHelper` `backend-key omlx`, no `ANTHROPIC_AUTH_TOKEN` |
+| `profile omlx`, `profile omlx --tier sonnet`, `profile omlx --tool codex` | exit code 0; profile and Codex file mode 0600 |
+| `local status --serving --json`, `local check omlx --json`, `local command omlx` for `claude` (shell and `--format json`) and `codex` | exit code 0 |
+| `local run omlx --tool claude -p "Summarise README.md" -- --output-format json` | exit code 0 after 44 s, `subtype` `success` |
+| `codex exec -p ccswitch-omlx "Reply with the single word OK."` | on `oQ8e-mtp` exit code 0 after 11 s; on `oQ4e-mtp` exit code 1, `max_output_tokens` |
+| `local` exit codes | 64 unknown kind and a missing `--cwd`; 66 an empty Strata folder; 69 a closed port; 72 `--tool codex` on `lmstudio`; 73 a `profiles` that is a file; 76 `--timeout 0.001`; 77 a `settings.json` without `auth` |
+| `tests/mock_omlx.py`, then stopped | `local status --kind omlx`: serving while it runs, `omlx stopped` after |
 
 ## H. 2026-11-18, the images in `docs/assets/`
 
