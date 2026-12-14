@@ -147,7 +147,7 @@ private struct ToolInfo {
 }
 
 /// `name` on PATH, then in the folders an agent's shorter PATH may lack.
-private func findTool(_ name: String) -> String? {
+func findTool(_ name: String) -> String? {
     let fromEnv = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
     let extra = ["/opt/homebrew/bin", "/usr/local/bin", Paths.home + "/.local/bin"]
     for dir in fromEnv + extra where !dir.isEmpty {
@@ -395,6 +395,9 @@ private struct PreparedCommand {
     let mode: SessionMode
     /// Program and arguments, `--` arguments included; the prompt is not.
     let argv: [String]
+
+    /// `argv` as one `/bin/sh` line: the `shell` of 4.5.3.
+    var shell: String { argv.map(shellQuote).joined(separator: " ") }
 }
 
 private let SESSION_VALUED: Set<String> = ["--tool", "--tier", "--model", "--opus", "--sonnet", "--haiku"]
@@ -427,6 +430,12 @@ private func prepareCommand(kind: BackendKind, tool: SessionTool, mode: SessionM
     case (.codex, .oneshot): argv = [exe, "exec", "-p", p.codexName ?? ""]
     }
     return PreparedCommand(profile: p, tool: tool, mode: mode, argv: argv + passthrough)
+}
+
+/// The `shell` line of `local command <kind> --tool <tool>` with no other flag: the menu's
+/// copy items (4.6) take it from here, so the menu and the command print the same line.
+func localCommandShell(kind: BackendKind, tool: SessionTool) throws(SessionFailure) -> String {
+    try prepareCommand(kind: kind, tool: tool, mode: .interactive, a: LocalArgs(), passthrough: []).shell
 }
 
 /// Where the session's key comes from (4.5.3 `secret`). Never the key itself (decision Q3).
@@ -491,7 +500,7 @@ private func commandJSON(_ c: PreparedCommand) -> [String: Any] {
         "argv": c.argv,
         "prompt": prompt,
         "env": [String: String](),
-        "shell": c.argv.map(shellQuote).joined(separator: " "),
+        "shell": c.shell,
         "files": [["path": p.path, "mode": "0600", "holds_secret": holdsSecret(c)] as [String: Any]],
         "secret": secretJSON(c),
         "policy": policy,
@@ -514,7 +523,7 @@ private func localCommand(_ args: [String]) -> Int32 {
         if format == "json" {
             emitJSON(commandJSON(c))
         } else {
-            print(c.argv.map(shellQuote).joined(separator: " "))
+            print(c.shell)
         }
         return 0
     } catch let e {

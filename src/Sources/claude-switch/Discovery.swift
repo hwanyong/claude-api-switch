@@ -195,6 +195,9 @@ func discoverOMLX(_ s: OMLXSettings? = readOMLXSettings()) -> Backend {
     let fm = FileManager.default
     b.present = fm.fileExists(atPath: Paths.omlxSettings) || fm.fileExists(atPath: Paths.omlxApp)
     guard b.present else { return b }
+    // Without a readable settings.json the address below is oMLX's default port, and the key
+    // is unknown, not absent: that case gets its own note instead of `note.omlx.nokey`.
+    if s == nil { b.notes.append(T("note.omlx.nosettings")) }
     let base = s?.base ?? "http://127.0.0.1:8000"
     b.base = base
     if let mode = s?.mode, mode != "local" { b.notes.append("claude_code.mode \(mode)") }
@@ -203,7 +206,8 @@ func discoverOMLX(_ s: OMLXSettings? = readOMLXSettings()) -> Backend {
         b.notes.append(T("note.omlx.down"))
         return b
     }
-    guard let key = s?.key, !key.isEmpty else {
+    guard let s else { return b }
+    guard let key = s.key, !key.isEmpty else {
         b.notes.append(T("note.omlx.nokey"))
         return b
     }
@@ -214,7 +218,7 @@ func discoverOMLX(_ s: OMLXSettings? = readOMLXSettings()) -> Backend {
     }
     b.serving = true
     b.models = r.models
-    b.model = s?.opusModel.flatMap { $0.isEmpty ? nil : $0 } ?? r.models.first?.id
+    b.model = s.opusModel.flatMap { $0.isEmpty ? nil : $0 } ?? r.models.first?.id
     return b
 }
 

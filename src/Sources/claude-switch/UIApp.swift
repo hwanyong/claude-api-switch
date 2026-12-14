@@ -1,7 +1,7 @@
 import AppKit
 import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     var item: NSStatusItem!
     var status = StatusInfo()
     var lastGather: Date?
@@ -10,6 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var policies: [BackendKind: ContextPolicy] = [:]
     var loads: [SessionLoad] = []
     var residency: Residency?
+    /// oMLX's `claude_code.*_model`, read with each refresh and shown, not stored (decision Q1).
+    var omlxTiers: [OMLXTier: String] = [:]
+    /// Whether `codex` is on PATH: the Codex copy item is disabled without it (4.6).
+    var codexInstalled = false
 
     // MARK: lifecycle
 
@@ -58,9 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let st = gatherStatus()
             var pols: [BackendKind: ContextPolicy] = [:]
-            for k in [BackendKind.strata, .lmstudio, .custom] where st.backends.first(where: { $0.kind == k })?.present == true {
+            for k in [BackendKind.strata, .lmstudio, .omlx, .custom] where st.backends.first(where: { $0.kind == k })?.present == true {
                 pols[k] = policyFor(k)
             }
+            let om = readOMLXSettings()
+            var tiers: [OMLXTier: String] = [:]
+            tiers[.opus] = om?.opusModel
+            tiers[.sonnet] = om?.sonnetModel
+            tiers[.haiku] = om?.haikuModel
+            let codex = findTool("codex") != nil
             let res = strataResidency()
             let seen = watch ? scanSessions(minutes: 120, limit: 8) : []
             let live = watch ? Watch.live() : []
@@ -72,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.policies = pols
                 self.residency = res
                 self.loads = merged
+                self.omlxTiers = tiers
+                self.codexInstalled = codex
                 self.lastGather = Date()
                 self.refreshing = false
                 self.setIcon(st.currentKind)
@@ -119,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .hybrid:   color = .systemPurple
         case .lmstudio: color = .systemGreen
         case .strata:   color = .systemOrange
+        case .omlx:     color = .systemTeal
         default:        color = .systemGray
         }
         let tint: NSColor
@@ -306,14 +319,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 3. Local Engines group (LM Studio + Strata + Models + Server + Context policy)
         let locGroup = NSMenuItem(title: T("menu.local.group"), action: nil, keyEquivalent: "")
-        let isLocalActive = (status.currentKind == .lmstudio || status.currentKind == .strata)
+        let isLocalActive = [BackendKind.lmstudio, .strata, .omlx].contains(status.currentKind)
         locGroup.state = isLocalActive ? .on : .off
         let lmServing = backend(.lmstudio)?.serving ?? false
         let strServing = backend(.strata)?.serving ?? false
+        let omlxServing = backend(.omlx)?.serving ?? false
         var locSuffix = ""
         if status.currentKind == .lmstudio { locSuffix = "  (LM Studio)" }
         else if status.currentKind == .strata { locSuffix = "  (Strata)" }
-        else if lmServing || strServing { locSuffix = "  (\(T("state.serving")))" }
+        else if status.currentKind == .omlx { locSuffix = "  (oMLX)" }
+        else if lmServing || strServing || omlxServing { locSuffix = "  (\(T("state.serving")))" }
         if !locSuffix.isEmpty { locGroup.attributedTitle = colored(T("menu.local.group"), locSuffix) }
 
         let locSub = NSMenu()
@@ -327,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.attributedTitle = colored(T(key), "  (\(sv ? T("state.serving") : T("state.down")))")
             locSub.addItem(it)
         }
+        if backend(.omlx)?.present == true { addOMLXItems(locSub) }
         locSub.addItem(.separator())
 
         // Local models submenu
@@ -361,7 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Local context / compaction policy submenu
         let ctxItem = NSMenuItem(title: T("menu.context"), action: nil, keyEquivalent: "")
         let ctxSub = NSMenu()
-        for kind in [BackendKind.strata, .lmstudio, .custom] {
+        for kind in [BackendKind.strata, .lmstudio, .omlx, .custom] {
             guard let p = policies[kind] else { continue }
             addDisabled(ctxSub, kindTitle(kind))
             addDisabled(ctxSub, "  " + policyLine(p) + "  (" + p.windowReason + ")")
@@ -505,6 +521,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quit)
     }
 
+    /// oMLX in "Local Engines" (docs/04 4.6): the switch line with its state, the tier models
+    /// oMLX's settings.json names (shown, not editable), discovery's notes, and the two copy
+    /// items, whose enabled state `validateMenuItem` decides.
+    private func addOMLXItems(_ sub: NSMenu) {
+        let it = NSMenuItem(title: T("menu.omlx"), action: #selector(doSwitch(_:)), keyEquivalent: "")
+        it.target = self
+        it.representedObject = BackendKind.omlx.rawValue
+        it.state = (status.currentKind == .omlx) ? .on : .off
+        let sv = backend(.omlx)?.serving ?? false
+        it.attributedTitle = colored(T("menu.omlx"), "  (\(sv ? T("state.serving") : T("state.down")))")
+        sub.addItem(it)
+        for (tier, label) in [(OMLXTier.opus, "Opus"), (.sonnet, "Sonnet"), (.haiku, "Haiku")] {
+            let model = omlxTiers[tier].flatMap { $0.isEmpty ? nil : $0 } ?? T("ui.none")
+            addDisabled(sub, "    \(label) · \(model)")
+        }
+        for n in backend(.omlx)?.notes ?? [] { addDisabled(sub, "    ⚠ " + n) }
+        for (tool, key) in [(SessionTool.claude, "menu.omlx.copy.claude"), (.codex, "menu.omlx.copy.codex")] {
+            let mi = NSMenuItem(title: "    " + T(key), action: #selector(doCopySessionCommand(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = ["kind": BackendKind.omlx.rawValue, "tool": tool.rawValue]
+            if tool == .codex && !codexInstalled { mi.toolTip = T("menu.omlx.codex.missing") }
+            sub.addItem(mi)
+        }
+    }
+
+    /// The copy items of 4.6 are enabled while their backend is serving, and the Codex one
+    /// also needs `codex` on PATH. Every other item keeps AppKit's default (enabled).
+    func validateMenuItem(_ mi: NSMenuItem) -> Bool {
+        guard mi.action == #selector(doCopySessionCommand(_:)) else { return true }
+        guard let d = mi.representedObject as? [String: String],
+              let kind = BackendKind(rawValue: d["kind"] ?? ""),
+              backend(kind)?.serving == true else { return false }
+        return d["tool"] != SessionTool.codex.rawValue || codexInstalled
+    }
+
     // MARK: actions
 
     func runWork(_ work: @escaping () -> SwitchResult) {
@@ -571,6 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch status.currentKind {
         case .lmstudio: return .lmstudio
         case .custom:   return .custom
+        case .omlx:     return .omlx
         default:        return .strata
         }
     }
@@ -760,7 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runWork {
             var lines: [String] = []
             var any = false
-            for kind in [BackendKind.console, .hybrid, .strata, .lmstudio, .custom] {
+            for kind in [BackendKind.console, .hybrid, .strata, .lmstudio, .omlx, .custom] {
                 if let p = writeProfileFile(kind: kind, model: nil) {
                     any = true
                     lines.append("\(kind.rawValue): \(p.path)")
@@ -788,6 +840,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(p.command, forType: .string)
             return SwitchResult(ok: true, message: T("ui.clipboard") + " " + p.command)
+        }
+    }
+
+    /// The `shell` line of `local command <kind> --tool <tool>`, made when the item is chosen:
+    /// it writes the session profile and asks the backend, so opening the menu does not.
+    /// A failure leaves the clipboard as it was and shows as the result line.
+    @objc func doCopySessionCommand(_ s: NSMenuItem) {
+        guard let d = s.representedObject as? [String: String],
+              let kind = BackendKind(rawValue: d["kind"] ?? ""),
+              let tool = SessionTool(rawValue: d["tool"] ?? "") else { return }
+        runWork {
+            do throws(SessionFailure) {
+                let line = try localCommandShell(kind: kind, tool: tool)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(line, forType: .string)
+                return SwitchResult(ok: true, message: T("ui.clipboard") + " " + line)
+            } catch let e {
+                return SwitchResult(ok: false, message: "\(kind.rawValue) \(tool.rawValue): \(e.message)")
+            }
         }
     }
 
