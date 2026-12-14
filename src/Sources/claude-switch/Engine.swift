@@ -95,13 +95,29 @@ func envSet(base: String, token: String?, model: String?, tiers: TierModels? = n
 /// MANAGED_KEYS key it leaves out, written as "". Claude Code merges the profile's env
 /// over ~/.claude/settings.json key by key, so a key the profile omits keeps the global
 /// value (a global ANTHROPIC_AUTH_TOKEN wins over the profile's apiKeyHelper; a global
-/// tier model is requested from this backend). Claude Code reads an empty value as unset:
-/// card k26 ran Claude Code 2.1.346 with ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL and the
-/// model variables set to "" and saw apiKeyHelper's key, the default host and default models.
+/// tier model is requested from this backend).
+/// Card k26 ran Claude Code 2.1.346 with each key absent, "" and a distinct value, alone and
+/// over a global value; "" behaved as absent and hid the global value for every key it ran:
+/// ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY (key sent), ANTHROPIC_BASE_URL (host),
+/// ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL, ANTHROPIC_SMALL_FAST_MODEL
+/// (model requested), CLAUDE_CODE_MAX_CONTEXT_TOKENS, CLAUDE_CODE_AUTO_COMPACT_WINDOW
+/// (/context window) and CLAUDE_CODE_ATTRIBUTION_HEADER (billing header in the system prompt).
 func sessionProfileEnv(_ set: [String: String]) -> [String: String] {
     var env = set
     for k in MANAGED_KEYS where env[k] == nil { env[k] = "" }
     return env
+}
+
+/// apiKeyHelper of a session profile. Console and oMLX read their key through the managed
+/// helper; every other kind writes "", because a profile without the key inherits the global
+/// apiKeyHelper (after `switch console` that sends the Console key to the session's server,
+/// and a hybrid session pays with it instead of the subscription). Card k26 ran Claude Code
+/// 2.1.346: "" sent no x-api-key, the same as no helper anywhere.
+func sessionProfileApiKeyHelper(for kind: BackendKind) -> String {
+    switch kind {
+    case .console, .omlx: return managedApiKeyHelperCommand(for: kind)
+    default: return ""
+    }
 }
 
 func backendFor(_ kind: BackendKind) -> Backend? {
@@ -438,7 +454,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
             set[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
         }
-        doc = ["apiKeyHelper": managedApiKeyHelperCommand(for: .console)]
+        doc = [:]
         if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
     } else if kind == .hybrid {
         sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"])
@@ -471,8 +487,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
         for (k, v) in policyEnv(pol) { set[k] = v }
         for (k, v) in OMLX_PROFILE_ENV { set[k] = v }
-        doc = ["apiKeyHelper": managedApiKeyHelperCommand(for: .omlx),
-               "permissions": ["deny": ["LSP"]],
+        doc = ["permissions": ["deny": ["LSP"]],
                "useAutoModeDuringPlan": false]
         let st = policySettings(pol, statusLineCommand: cmd)
         for (k, v) in st { doc[k] = v }
@@ -486,6 +501,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         for (k, v) in st { doc[k] = v }
     }
     doc["env"] = sessionProfileEnv(set)
+    doc["apiKeyHelper"] = sessionProfileApiKeyHelper(for: kind)
     var meta: [String: Any] = [
         "kind": kind.rawValue, "model": sel ?? "",
         "compact_window": pol.compactWindow ?? 0,
