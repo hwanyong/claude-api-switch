@@ -96,13 +96,44 @@ Two drift notes:
 
 `claude --settings <file>` was confirmed in `claude --help` on 2026-11-15.
 
-- The app writes `~/.claude/profiles/<kind>.json`, a complete settings file for that session.
+- The app writes `<AppSupport>/profiles/claude/<kind>.json`, a complete settings file for that
+  session (`<AppSupport>` is the folder that holds `config.json`, see 2.5.1).
 - The menu copies the command (`Copy new-session command`), and the CLI prints it.
 - Global switching and session scope stay independent: global can stay official while one
   terminal runs the local model.
 - The profile carries the endpoint key, so it is written `0600`.
 - `claude --settings` replaces rather than merges the `env` block for that session; the file is
   therefore self-contained.
+
+### 2.5.1 Where claude-switch writes profile and connection files
+
+Rule (card k31, user decision 2026-12-15): every session profile and connection file whose
+location claude-switch chooses goes under `<AppSupport>/profiles/<tool>/`.
+
+- `<AppSupport>` is the folder of `config.json`: `~/Library/Application Support/ClaudeAPISwitch`,
+  or `CLAUDE_SWITCH_APPSUPPORT_DIR` when set.
+- `<tool>` is the `SessionTool` raw value (`claude`, `codex`). The code builds the path in one
+  place, `Paths.profileDir(_:)` in `Core.swift`.
+- The exception is a file whose location another tool fixes. Those stay where that tool reads them:
+  `~/.claude/settings.json` (global switching), `~/.claude.json` (the `hybrid` MCP entry), and the
+  Codex profile `$CODEX_HOME/ccswitch-<kind>.config.toml`, because codex-cli 0.177.4 takes `-p` as
+  a plain name only and refuses a path (`invalid --profile value ...; pass a plain name such as
+  work`, exit code 2).
+- `~/.claude/profiles/` belongs to the user. claude-switch neither reads, writes, migrates nor
+  deletes files there.
+- A new tool (for example agy) follows the same rule: its profiles go to
+  `<AppSupport>/profiles/<its SessionTool value>/` unless that tool fixes the location itself.
+
+| File | Path | Written by |
+| --- | --- | --- |
+| Claude Code session profile | `<AppSupport>/profiles/claude/<kind>.json` | `writeProfileFile` (`profile <kind>`, `local command`, `local run`, menu copy items) |
+| `hybrid` MCP config | `<AppSupport>/profiles/claude/hybrid.mcp.json` | `writeProfileFile` |
+| `ask` console profile | `<AppSupport>/profiles/claude/console-ask.json` | `ensureFastConsoleProfile` |
+| Codex profile | `$CODEX_HOME/ccswitch-<kind>.config.toml` | `writeCodexProfile` |
+
+The default `<AppSupport>` holds a space (`Application Support`). The printed
+`claude --settings "<path>"` quotes the path, and `local command` quotes every argv word with
+`shellQuote`, so both lines run as printed.
 
 ## 2.6 The context policy (added after the switcher worked)
 

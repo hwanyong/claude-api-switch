@@ -118,7 +118,7 @@ CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch custom set --base http://127.0
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch check custom
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch policy custom
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch profile custom
-CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude --settings /tmp/ccswitch-e2e/profiles/custom.json -p "say OK"
+CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude --settings /tmp/ccswitch-e2e/app/profiles/claude/custom.json -p "say OK"
 # expect ECHO_OK echo-model
 ```
 

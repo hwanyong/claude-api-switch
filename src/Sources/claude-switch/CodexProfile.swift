@@ -4,7 +4,8 @@ import Foundation
 //
 // claude-switch writes one profile file per backend, `$CODEX_HOME/ccswitch-<kind>.config.toml`,
 // which `codex -p ccswitch-<kind>` layers over the user's config.toml. config.toml is never
-// written. The file holds no key: Codex runs `claude-switch backend-key <kind> --for <base_url>`
+// written. The file stays in $CODEX_HOME and not under `Paths.profileDir`: codex-cli 0.177.4
+// takes `-p` as a plain name only and refuses a path (card k31). The file holds no key: Codex runs `claude-switch backend-key <kind> --for <base_url>`
 // before each request and sends its stdout as the Bearer token (decision Q3, card k30).
 
 struct CodexProfile {

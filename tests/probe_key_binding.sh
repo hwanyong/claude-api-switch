@@ -53,19 +53,19 @@ echo "## $LABEL  (A=$A, B=$B)"
 echo "### custom"
 cs custom set --base $A --token $TA --model mock-model
 cs profile custom
-cp $T/claude/profiles/custom.json $T/custom-A.json
+cp $T/app/profiles/claude/custom.json $T/custom-A.json
 echo "  profile apiKeyHelper: $(shape $T/custom-A.json)"
 cs custom set --base $B --token $TB --model mock-model
 helper $T/custom-A.json
 session $T/custom-A.json "base A profile after custom set B"
 cs profile custom
-cp $T/claude/profiles/custom.json $T/custom-B.json
+cp $T/app/profiles/claude/custom.json $T/custom-B.json
 session $T/custom-B.json "profile written again (base B)"
 
 echo "### strata"
 print -r -- '{"host":"127.0.0.1","port":'$PB',"api_key":"'$K2'","model_name":"mock-model"}' > $T/strata/p2.json
 cs profile strata
-cp $T/claude/profiles/strata.json $T/strata-P2.json
+cp $T/app/profiles/claude/strata.json $T/strata-P2.json
 echo "  profile base: $(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"]["ANTHROPIC_BASE_URL"])' $T/strata-P2.json)"
 print -r -- '{"host":"127.0.0.1","port":'$PA',"api_key":"'$K1'","model_name":"mock-model"}' > $T/strata/p1.json
 helper $T/strata-P2.json
@@ -77,7 +77,7 @@ session $T/strata-P2.json "P2 profile, P2 instance file removed"
 echo "### omlx"
 print -r -- '{"server":{"port":'$PA'},"auth":{"api_key":"'$KO'"},"claude_code":{"opus_model":"Qwen4-35B-A3B-oQ8e-mtp","sonnet_model":"Qwen4-35B-A3B-oQ4e-mtp","haiku_model":"Qwen4-35B-A3B-oQ4e-mtp"},"integrations":{"codex_model":"Qwen4-35B-A3B-oQ8e-mtp"}}' > $T/omlx/settings.json
 cs profile omlx
-cp $T/claude/profiles/omlx.json $T/omlx-A.json
+cp $T/app/profiles/claude/omlx.json $T/omlx-A.json
 echo "  profile apiKeyHelper: $(shape $T/omlx-A.json)"
 helper $T/omlx-A.json
 cs profile omlx --tool codex && echo "  codex auth: $(grep -E '^(command|args|base_url)' $T/codex/ccswitch-omlx.config.toml | sed "s|$BIN|<bin>|")"
@@ -98,7 +98,7 @@ for k in custom strata omlx; do
 done
 
 echo "### test keys in outputs, profiles, mock log (grep -c -F -f)"
-for f in $T/out/* $T/claude/profiles/*.json $T/*.json $T/codex/*.toml $T/mock.log; do
+for f in $T/out/* $T/app/profiles/claude/*.json $T/*.json $T/codex/*.toml $T/mock.log; do
   c=$(grep -c -F -f $T/keys.only $f); [[ $c != 0 ]] && echo "  $f: $c"
 done
-echo "  total files: $(ls $T/out/* $T/claude/profiles/*.json $T/*.json $T/codex/*.toml $T/mock.log 2>/dev/null | wc -l | tr -d ' '), lines with a key: $(cat $T/out/* $T/claude/profiles/*.json $T/*.json $T/codex/*.toml $T/mock.log 2>/dev/null | grep -c -F -f $T/keys.only)"
+echo "  total files: $(ls $T/out/* $T/app/profiles/claude/*.json $T/*.json $T/codex/*.toml $T/mock.log 2>/dev/null | wc -l | tr -d ' '), lines with a key: $(cat $T/out/* $T/app/profiles/claude/*.json $T/*.json $T/codex/*.toml $T/mock.log 2>/dev/null | grep -c -F -f $T/keys.only)"

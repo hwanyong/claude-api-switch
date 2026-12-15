@@ -639,7 +639,7 @@ private let OMLX_PROFILE_ENV: [String: String] = [
     "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
 ]
 
-/// Writes ~/.claude/profiles/<kind>.json, a full Claude Code settings file:
+/// Writes <AppSupport>/profiles/claude/<kind>.json (`Paths.profileDir`), a full Claude Code settings file:
 /// env block + the context policy (autoCompactWindow / window env) + the resident
 /// token status line. Returns (path, command, policy, credential).
 /// `omlx` carries the tier models resolved by the caller; without it the tiers of oMLX's
@@ -682,8 +682,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
         set = [:]
         doc = [:]
         if let cmd = cmd { doc["statusLine"] = ["type": "command", "command": cmd] }
-        ensureDir(Paths.profiles)
-        let mcpPath = Paths.profiles + "/hybrid.mcp.json"
+        let mcpPath = Paths.profileDir(.claude) + "/hybrid.mcp.json"
         let mcpDoc: [String: Any] = [
             "mcpServers": [
                 MCP_SERVER_NAME: [
@@ -738,8 +737,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
     }
     doc["_ccswitch"] = meta
 
-    ensureDir(Paths.profiles)
-    let path = Paths.profiles + "/" + kind.rawValue + ".json"
+    let path = Paths.profileDir(.claude) + "/" + kind.rawValue + ".json"
     // Owner-only from the first byte: an lmstudio profile holds the token the user stored.
     guard jsonWrite(path, doc, fileMode: 0o600) else { return nil }
     logEvent("profile.write", ["kind": kind.rawValue, "model": sel ?? "",
@@ -838,7 +836,7 @@ func writeSessionProfile(_ r: SessionRequest, source src: SessionBackend) throws
         }
     }
     guard let p = writeProfileFile(kind: r.kind, model: r.model, statusLine: r.statusLine, omlx: omlx, source: src) else {
-        throw SessionFailure(.cannotWrite, "cannot write \(Paths.profiles)/\(r.kind.rawValue).json")
+        throw SessionFailure(.cannotWrite, "cannot write \(Paths.profileDir(.claude))/\(r.kind.rawValue).json")
     }
     return SessionProfile(request: r, path: p.path, model: p.policy.model, tiers: omlx?.tiers, policy: p.policy,
                           codexName: nil, claudeCommand: p.command, credential: p.credential)

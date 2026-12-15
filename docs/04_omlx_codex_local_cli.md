@@ -217,7 +217,7 @@ dropped, and the existing `policy.noresidency` warning is shown.
 
 ### 4.3.6 Settings the launcher applies
 
-| `omlx-cli launch claude` | Session profile (`~/.claude/profiles/omlx.json`) | Global `switch omlx` | Reason |
+| `omlx-cli launch claude` | Session profile (`<AppSupport>/profiles/claude/omlx.json` (docs/02 2.5.1)) | Global `switch omlx` | Reason |
 | --- | --- | --- | --- |
 | `ANTHROPIC_BASE_URL` | env | env | |
 | `ANTHROPIC_AUTH_TOKEN` = key | `""`; `apiKeyHelper` | removed; `apiKeyHelper` | 4.3.3 |
@@ -295,7 +295,7 @@ in 4.3.5 from that day's readings.
 
 | | Global switch (`switch omlx`) | Session profile (`profile omlx`, `local command omlx`) |
 | --- | --- | --- |
-| Written file | `~/.claude/settings.json` | `~/.claude/profiles/omlx.json` |
+| Written file | `~/.claude/settings.json` | `<AppSupport>/profiles/claude/omlx.json` (docs/02 2.5.1) |
 | Applies to | every Claude Code session started afterwards, including background sessions | the one session started with `claude --settings <file>` |
 | Launcher settings of 4.3.6 | the `MANAGED_KEYS` subset | all of them |
 | Undo | `switch official`, or `restore` | delete the file |
@@ -593,7 +593,7 @@ starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell
 `--format shell` prints exactly one line, quoted for `/bin/sh`:
 
 ```
-'/opt/homebrew/bin/claude' --settings '/Users/uhd/.claude/profiles/omlx.json'
+'/opt/homebrew/bin/claude' --settings '/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json'
 ```
 
 `--format json`:
@@ -613,12 +613,12 @@ starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell
     "sonnet": "Qwen4-35B-A3B-oQ4e-mtp",
     "haiku": "Qwen4-35B-A3B-oQ4e-mtp"
   },
-  "argv": ["/opt/homebrew/bin/claude", "--settings", "/Users/uhd/.claude/profiles/omlx.json", "-p"],
+  "argv": ["/opt/homebrew/bin/claude", "--settings", "/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json", "-p"],
   "prompt": { "position": "append", "stdin": true },
   "env": {},
-  "shell": "'/opt/homebrew/bin/claude' --settings '/Users/uhd/.claude/profiles/omlx.json' -p",
+  "shell": "'/opt/homebrew/bin/claude' --settings '/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json' -p",
   "files": [
-    { "path": "/Users/uhd/.claude/profiles/omlx.json", "mode": "0600", "holds_secret": false }
+    { "path": "/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json", "mode": "0600", "holds_secret": false }
   ],
   "secret": {
     "in_output": false,

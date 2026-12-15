@@ -167,8 +167,8 @@ resident budget: 206k tokens (parked 1 conversations, evictions 75)
 
 ```
 $ claude-switch profile custom
-/tmp/ccdocs/profiles/custom.json
-claude --settings "/tmp/ccdocs/profiles/custom.json"
+/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
+claude --settings "/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json"
   window 56k / model 66k · ×2  (model window)
   ⚠ engine residency not measured: no conversation-cache lines in the engine log
 ```
@@ -181,10 +181,12 @@ Strata · 커스텀 엔드포인트면 파일에 엔드포인트 키가 없다. 
 `claude-switch backend-key <kind> --for <base URL>` 이고, Claude Code 가 요청할 때 그 명령이 키를
 읽는다. 그 백엔드의 주소가 프로필의 base URL 그대로일 때만 키를 낸다. 백엔드의 주소를 바꿨으면
 (`custom set --base`, oMLX 의 port, 다른 Strata instance) `claude-switch profile <kind>` 로 프로필을
-다시 쓴다. 옛 claude-switch 가 쓴 프로필(helper 에 `--for` 가 없다)도 같다. 파일 모드는 0600 이다:
+다시 쓴다. 옛 claude-switch 가 쓴 프로필(helper 에 `--for` 가 없다)도 같다. 파일 모드는 0600 이고, 위치는
+`~/Library/Application Support/ClaudeAPISwitch/profiles/claude/` 다(`CLAUDE_SWITCH_APPSUPPORT_DIR` 로
+바꿀 수 있다). `~/.claude/profiles/` 는 사용자의 폴더이고 claude-switch 는 그 안을 읽지도 쓰지도 않는다:
 
 ```
--rw-------  /tmp/ccdocs/profiles/custom.json
+-rw-------  /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 ```
 
 전역 전환과 세션 범위는 서로 독립이다. 전역은 공식 API에 두고 한 터미널만 로컬 모델로

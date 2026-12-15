@@ -177,8 +177,8 @@ resident budget: 206k tokens (parked 1 conversations, evictions 75)
 
 ```
 $ claude-switch profile custom
-/tmp/ccdocs/profiles/custom.json
-claude --settings "/tmp/ccdocs/profiles/custom.json"
+/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
+claude --settings "/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json"
   window 56k / model 66k · ×2  (model window)
   ⚠ engine residency not measured: no conversation-cache lines in the engine log
 ```
@@ -192,10 +192,12 @@ file holds no endpoint key when the backend is oMLX, or Strata or a custom endpo
 Claude Code asks for it, and gives it only while that backend is still at the profile's base URL.
 After you change the backend's address (`custom set --base`, oMLX's port, another Strata
 instance), write the profile again with `claude-switch profile <kind>`; a profile written by an
-older claude-switch, whose helper has no `--for`, also needs that. It is written with mode 0600:
+older claude-switch, whose helper has no `--for`, also needs that. It is written with mode 0600 under
+`~/Library/Application Support/ClaudeAPISwitch/profiles/claude/` (`CLAUDE_SWITCH_APPSUPPORT_DIR`
+moves it); `~/.claude/profiles/` is left to you and is never read or written:
 
 ```
--rw-------  /tmp/ccdocs/profiles/custom.json
+-rw-------  /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 ```
 
 Global and session scope stay independent: the global setting can stay on the official

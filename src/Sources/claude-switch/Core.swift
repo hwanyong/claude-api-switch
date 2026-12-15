@@ -73,9 +73,13 @@ enum Paths {
         return home + "/.claude.json"
     }
     static var settings: String { claudeDir + "/settings.json" }
-    static var profiles: String { claudeDir + "/profiles" }
     static let appSupportOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_APPSUPPORT_DIR"]
     static var appSupport: String { appSupportOverride ?? home + "/Library/Application Support/ClaudeAPISwitch" }
+    /// Session profile and connection files of `tool` (docs/02 "Where claude-switch writes").
+    /// claude-switch owns this folder; ~/.claude/profiles is the user's and is never read or written.
+    /// A tool that fixes the location itself is the exception: Codex reads only
+    /// `$CODEX_HOME/<name>.config.toml` (`codexProfilePath`).
+    static func profileDir(_ tool: SessionTool) -> String { appSupport + "/profiles/" + tool.rawValue }
     static var backups: String { appSupport + "/backups" }
     static var configFile: String { appSupport + "/config.json" }
     static var logFile: String { appSupport + "/switch.jsonl" }

@@ -14,10 +14,10 @@ Do not open a public issue for a vulnerability.
 | `~/.claude/settings.json` | read, and writes only inside the `env` block and the managed `apiKeyHelper` | `SettingsEditor.swift` |
 | `~/.claude.json` | read, and adds/removes only its own `mcpServers["console-credit"]` entry (`mcp-server`) when switching to/from `hybrid` | `SettingsEditor.swift` |
 | `~/.claude/.ccswitch.lock` | create, `flock` exclusive lock | `SettingsEditor.swift` |
-| `~/.claude/profiles/<kind>.json` | create with mode `0600` | `Engine.swift` |
+| `~/Library/Application Support/ClaudeAPISwitch/profiles/claude/<kind>.json`, `hybrid.mcp.json`, `console-ask.json` | create with mode `0600`; `~/.claude/profiles/` is not read or written | `Engine.swift`, `SessionAsk.swift` |
 | `$CODEX_HOME/ccswitch-omlx.config.toml` (default `~/.codex`) | create with mode `0600`; Codex's `config.toml` is not written | `CodexProfile.swift` |
 | `~/.omlx/settings.json`, `~/.omlx/logs/server.log` | read: host, port, `auth.api_key`, tier models, and the KV size per token from the log | `Discovery.swift` |
-| `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, and up to 20 backups | `Core.swift` (`Paths`) |
+| `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, session profiles, and up to 20 backups | `Core.swift` (`Paths`) |
 | macOS keychain | read-only lookup of `Claude Safe Storage` (official login state); read/write/delete of `ClaudeAPISwitch.console` when you set or remove a Console API key | `Core.swift`, `Engine.swift`, `CLI.swift` |
 | `~/.strata/data/native-instances/*.json` | read: host, port, api key, model id, engine log path | `Discovery.swift` |
 | `~/.lmstudio/.internal/http-server-config.json`, `lms` | read config, run `lms server start/stop/status` | `Discovery.swift` |

@@ -217,8 +217,7 @@ func ensureFastConsoleProfile(modelOverride: String?) -> (ok: Bool, pathOrError:
     if ov.statusLine ?? true {
         doc["statusLine"] = ["type": "command", "command": "\"\(selfExe())\" statusline || true"]
     }
-    ensureDir(Paths.profiles)
-    let path = Paths.profiles + "/console-ask.json"
+    let path = Paths.profileDir(.claude) + "/console-ask.json"
     guard jsonWrite(path, doc, fileMode: 0o600) else {
         return (false, "failed to write \(path)")
     }

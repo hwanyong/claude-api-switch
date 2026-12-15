@@ -96,6 +96,8 @@ def main():
         env["HOME"] = home
         env["CLAUDE_CONFIG_DIR"] = claude_dir
         env["CLAUDE_SWITCH_APPSUPPORT_DIR"] = os.path.join(home, "appsupport")
+        # Session profiles live in <AppSupport>/profiles/claude (docs/02 2.5.1).
+        profile_dir = os.path.join(home, "appsupport", "profiles", "claude")
         env["CLAUDE_SWITCH_CONSOLE_BASE"] = base_url
         env["CLAUDE_SWITCH_KEYCHAIN_FILE"] = kc_file
 
@@ -146,7 +148,7 @@ def main():
 
         # 6. session profile generation (0600 + zero plaintext secret)
         p_out = run(["profile", "console", "--model", "claude-haiku-4-5"])
-        prof_path = os.path.join(claude_dir, "profiles", "console.json")
+        prof_path = os.path.join(profile_dir, "console.json")
         assert os.path.exists(prof_path) and oct(stat.S_IMODE(os.stat(prof_path).st_mode)) == "0o600"
         with open(prof_path) as f:
             prof_raw = f.read()
@@ -209,7 +211,7 @@ def main():
 
         hyb_prof_out = run(["profile", "hybrid"])
         assert "--mcp-config" in hyb_prof_out, hyb_prof_out
-        assert os.path.exists(os.path.join(claude_dir, "profiles", "hybrid.mcp.json"))
+        assert os.path.exists(os.path.join(profile_dir, "hybrid.mcp.json"))
 
         # 7b. Multi-session `sessions`, `ask -s <id|prefix>`, ambiguous guard, nested `!` auto-fork, and `install-cli`
         ws_a = os.path.join(tmp, "worktree_a")
@@ -280,7 +282,7 @@ def main():
         assert os.access(cc_ask, os.X_OK)
 
         # Clean up console-ask.json before step 8/9 checks
-        ask_prof = os.path.join(claude_dir, "profiles", "console-ask.json")
+        ask_prof = os.path.join(profile_dir, "console-ask.json")
         assert os.path.exists(ask_prof)
 
         # 8. switch back to official removes managed apiKeyHelper & managed MCP, preserving user MCP
