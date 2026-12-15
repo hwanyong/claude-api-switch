@@ -161,6 +161,8 @@ func runProcess(_ launch: String, _ args: [String], timeout: TimeInterval = 15) 
     let p = Process()
     p.executableURL = URL(fileURLWithPath: launch)
     p.arguments = args
+    // A child that reads stdin to EOF (`codex exec`) would hang on the caller's open pipe.
+    p.standardInput = FileHandle.nullDevice
     let oPipe = Pipe(), ePipe = Pipe()
     p.standardOutput = oPipe
     p.standardError = ePipe
