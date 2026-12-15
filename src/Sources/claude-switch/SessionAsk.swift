@@ -210,7 +210,7 @@ func ensureFastConsoleProfile(modelOverride: String?) -> (ok: Bool, pathOrError:
     if let m = sel { env[ENV_MODEL] = m }
 
     var doc: [String: Any] = [
-        "apiKeyHelper": managedApiKeyHelperCommand(),
+        "apiKeyHelper": apiKeyHelperLine(consoleKeyHelper()),
         "env": sessionProfileEnv(env)
     ]
     let ov = cfg.policyFor?["console"] ?? BackendPolicy()

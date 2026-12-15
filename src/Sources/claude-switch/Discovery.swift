@@ -12,6 +12,9 @@ struct StrataInstance {
     var alias: String?
     var logPath: String?          // engine log: the source of the residency numbers
     var maxContext: Int?          // --max-context from the engine args
+
+    /// Base URL of this instance: the address claude-switch writes for it and matches it by.
+    var base: String { "http://\(host):\(port)" }
 }
 
 /// int argument value following a flag in the engine args list.
@@ -43,13 +46,6 @@ func strataInstances() -> [StrataInstance] {
     return out.sorted { $0.port < $1.port }
 }
 
-/// Key printed by `backend-key strata`: the `api_key` of the first instance file, in port
-/// order, that holds one. Reads the instance files only, so Claude Code's apiKeyHelper call
-/// sends no request. Nil when no instance file holds a key.
-func strataKey() -> String? {
-    strataInstances().first { !$0.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.apiKey
-}
-
 /// A token that is not a key, sent to a backend that has none. LM Studio's server accepts any
 /// value; a session on a keyless strata or custom backend gets it so that Claude Code sends this
 /// and no credential of another source (a global apiKeyHelper, the subscription login).
@@ -68,7 +64,7 @@ func discoverStrata() -> Backend {
     let insts = strataInstances()
     b.present = !insts.isEmpty
     for inst in insts {
-        let base = "http://\(inst.host):\(inst.port)"
+        let base = inst.base
         let r = fetchModels(base: base, token: inst.apiKey.isEmpty ? nil : inst.apiKey)
         if r.ok {
             b.serving = true
@@ -84,7 +80,7 @@ func discoverStrata() -> Backend {
     }
     if b.present && !b.serving {
         b.notes.append(T("note.strata.down"))
-        if let inst = insts.first { b.base = "http://\(inst.host):\(inst.port)" }
+        if let inst = insts.first { b.base = inst.base }
     }
     return b
 }

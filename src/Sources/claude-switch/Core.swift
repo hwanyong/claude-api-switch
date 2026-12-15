@@ -485,7 +485,9 @@ let STRINGS: [String: (String, String)] = [
                                        store Console API key in macOS Keychain
       console show | console clear     print status / remove Console API key
       keychain-key                     (claude apiKeyHelper: print Keychain key)
-      backend-key omlx|strata|custom   (claude apiKeyHelper: print that backend's key from its own file)
+      backend-key omlx|strata|custom --for <base URL>
+                                       (claude apiKeyHelper: print that backend's key from its own file,
+                                        only while that backend's address is <base URL>)
       mcp-server                       (claude stdio MCP server for hybrid mode)
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        declare one Anthropic-compatible endpoint
@@ -524,7 +526,9 @@ let STRINGS: [String: (String, String)] = [
                                        콘솔 API 키를 macOS 키체인에 저장
       console show | console clear     콘솔 API 키 상태 출력 / 삭제
       keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
-      backend-key omlx|strata|custom   (claude apiKeyHelper: 그 백엔드 파일의 키 출력)
+      backend-key omlx|strata|custom --for <base URL>
+                                       (claude apiKeyHelper: 그 백엔드 파일의 키 출력.
+                                        그 백엔드의 주소가 <base URL> 일 때만)
       mcp-server                       (하이브리드 모드용 stdio MCP 서버)
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        Anthropic 호환 엔드포인트 하나 선언

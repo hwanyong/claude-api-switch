@@ -129,7 +129,8 @@ private func fail(_ e: SessionFailure, command: String, json: Bool, extra: [Stri
 
 /// One `/bin/sh` word. A word of flag characters (`-`, letters, digits, `_`, `=`, `.`, `,`, `:`)
 /// stays bare; any other word, and every path, is single-quoted with `'` written as `'\''` (4.5.3).
-private func shellQuote(_ s: String) -> String {
+/// `local command`'s shell line and the `apiKeyHelper` line (`apiKeyHelperLine`) use it.
+func shellQuote(_ s: String) -> String {
     let bare = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=.,:")
     if !s.isEmpty, !s.contains("/"), s.unicodeScalars.allSatisfy({ bare.contains($0) }) { return s }
     return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -439,20 +440,13 @@ func localCommandShell(kind: BackendKind, tool: SessionTool) throws(SessionFailu
 }
 
 /// Where the session's key comes from (4.5.3 `secret`). Never the key itself (decision Q3).
-/// Read from the written profile: a managed `backend-key <kind>` apiKeyHelper is resolved at
-/// run time; a token in env that is a key (`holdsSecret`) was resolved at write time; a
+/// The helper is the one the profile was written with (`SessionProfile.credential`), resolved
+/// at run time; a token in env that is a key (`holdsSecret`) was resolved at write time; a
 /// placeholder token, or no credential, is no key at all.
 private func secretJSON(_ c: PreparedCommand) -> [String: Any] {
-    let kind = c.profile.request.kind
-    if c.tool == .codex {
-        return ["in_output": false, "resolved_at": "run time",
-                "by": "model_providers.\(c.profile.codexName ?? "").auth",
-                "helper": [selfExe(), BACKEND_KEY_HELPER_ARG, kind.rawValue]]
-    }
-    let doc = jsonRead(c.profile.path) as? [String: Any]
-    if isManagedApiKeyHelper(doc?["apiKeyHelper"]) {
-        return ["in_output": false, "resolved_at": "run time", "by": "apiKeyHelper",
-                "helper": [selfExe(), BACKEND_KEY_HELPER_ARG, kind.rawValue]]
+    if let helper = c.profile.credential.helper {
+        let by = c.tool == .codex ? "model_providers.\(c.profile.codexName ?? "").auth" : "apiKeyHelper"
+        return ["in_output": false, "resolved_at": "run time", "by": by, "helper": helper]
     }
     if holdsSecret(c) {
         return ["in_output": false, "resolved_at": "write time", "by": "env " + ENV_TOKEN, "helper": NSNull()]

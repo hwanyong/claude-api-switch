@@ -152,8 +152,10 @@ folder, and prints no key value.
 
 | Script | Usage | What it prints |
 | --- | --- | --- |
-| `tests/probe_backend_key.sh` | `zsh tests/probe_backend_key.sh <binary>` | per case of `backend-key`: exit code, stdout bytes, stderr bytes, how often the expected key and the fake key occur. One case reads the real `~/.omlx/settings.json`, read only |
+| `tests/probe_backend_key.sh` | `zsh tests/probe_backend_key.sh <binary>` | per case of `backend-key <kind> --for <URL>` and of the old form without `--for`: exit code, stdout bytes, stderr bytes, how often the fake key occurs in stdout and stderr. Every source is a temporary copy; since card k30 no case reads the real `~/.omlx/settings.json` |
 | `tests/probe_apikeyhelper.py` | `python3 -I tests/probe_apikeyhelper.py <binary> <label>` | per switching sequence: the `apiKeyHelper` left in `settings.json`, the one saved in the app config, and whether the other keys survived |
+| `tests/mock_cred_origin.py` | `python3 -I tests/mock_cred_origin.py <port> <name> <keys file> <log file>` | an Anthropic-compatible mock (also the oMLX GETs) that logs, per request, the name of the key in `x-api-key` and in `Authorization`, `empty`, `none`, or the length of an unknown value; never a value. `POST /v1/messages` answers 401 without a key from the keys file |
+| `tests/probe_key_binding.sh` | `zsh tests/probe_key_binding.sh <binary> <label> <empty folder>` | section M: two `mock_cred_origin.py` on 127.0.0.1, a real `claude -p` per session, and which key name reached which mock |
 | `tests/mock_omlx.py` | `python3 -I tests/mock_omlx.py <port> <key file>` | serves `GET /health`, `/v1/models/status`, `/api/status` from `tests/mock_omlx_*.json` and answers 400 to the two route probes |
 
 To point claude-switch at the mock, write a `settings.json` into a temporary folder and pass that
@@ -233,6 +235,45 @@ Run on the Mac Studio against the real oMLX 0.8.6rc2, with `CLAUDE_CONFIG_DIR`,
 | `codex exec -p ccswitch-omlx "Reply with the single word OK."` | on `oQ8e-mtp` exit code 0 after 11 s; on `oQ4e-mtp` exit code 1, `max_output_tokens` |
 | `local` exit codes | 64 unknown kind and a missing `--cwd`; 66 an empty Strata folder; 69 a closed port; 72 `--tool codex` on `lmstudio`; 73 a `profiles` that is a file; 76 `--timeout 0.001`; 77 a `settings.json` without `auth` |
 | `tests/mock_omlx.py`, then stopped | `local status --kind omlx`: serving while it runs, `omlx stopped` after |
+
+## M. 2026-12-15, a `backend-key` key only for its base URL (card k30)
+
+Run on the Mac Studio with `zsh tests/probe_key_binding.sh <binary> <label> <empty folder>`, once
+with the build of eb0fb3b and once with the build of card k30, Claude Code 2.1.346. Every folder
+claude-switch and Claude Code use is under the work folder (`CLAUDE_CONFIG_DIR`,
+`CLAUDE_SWITCH_APPSUPPORT_DIR`, `CLAUDE_SWITCH_OMLX_HOME`, `CODEX_HOME`,
+`CLAUDE_SWITCH_STRATA_INSTANCES`, `CLAUDE_SWITCH_KEYCHAIN_FILE`). A and B are two
+`tests/mock_cred_origin.py` on 127.0.0.1, A on the lower port. The keys are random per run: TA, TB
+(custom), K1, K2 (Strata instance files on A's and B's port), KO (oMLX). The table gives the key
+name the mock logged for `POST /v1/messages` (`x-api-key` and `Authorization` named the same key in
+every row).
+
+| Run | eb0fb3b | card k30 |
+| --- | --- | --- |
+| `custom set --base A --token TA`, `profile custom`, then `custom set --base B --token TB`; `claude -p` with the first profile | A received TB, exit 0 | the helper exited 1 with 0 bytes of stdout; A received `empty` 3 times (Claude Code 2.1.346 sends `x-api-key: ""` and `Authorization: Bearer` when the helper fails) and answered 401; `claude -p` exit 1, `Your apiKeyHelper script is failing` |
+| `profile custom` again, `claude -p` | B received TB | B received TB |
+| instance file on B's port (K2) only, `profile strata`; then an instance file on A's port (K1); `claude -p` | B received K1 | B received K2 |
+| the instance file on B's port removed, same profile | B received K1 | helper exit 1, 0 bytes; B received `empty`, `claude -p` exit 1 |
+| `profile omlx` with oMLX on A, helper of that profile | exit 0, KO | exit 0, KO |
+| oMLX's `server.port` changed to B's port in the copy, same helper | exit 0, KO | exit 1, 0 bytes, stderr names `claude-switch profile omlx` |
+| `backend-key custom`, `strata`, `omlx` without `--for` | exit 0, 32 bytes each | exit 1, 0 bytes each |
+| Codex profile `auth.args` and `local command omlx --tool codex --format json` `secret.helper` | `["backend-key", "omlx"]` in both | `["backend-key", "omlx", "--for", "<A>/v1"]` in both, `<A>/v1` being the profile's `base_url` |
+| every output, profile, Codex profile and the mock log, `grep -c -F -f` of the five keys | 0 | 0 |
+
+Broken on purpose: `endpointMatches` changed to return true in a copy of the k30 sources and
+built; that build gave the eb0fb3b column again (A received TB, B received K1).
+
+One of four runs of the eb0fb3b build ended `profile strata` with `cannot write profile (backend
+not serving?)`. The cause was not found: 15 `profile strata` runs of each build against one mock
+all exited 0.
+
+`tests/probe_backend_key.sh` with the k30 build: exit 0 for `--for` equal to the backend's address,
+with a trailing `/`, with `/v1` appended, and with the scheme in capitals; exit 1 and 0 bytes of
+stdout for another port, `localhost` for `127.0.0.1`, another path, a value that is not a URL, the
+old form, a missing or empty key, and a Strata address no instance file has; exit 2 for a missing
+kind or `--for` value. `tests/probe_apikeyhelper.py`: the `--for` form and the old form are both
+recognised as claude-switch's helper (the user's own helper came back after `switch official`), and
+`/opt/x backend-key omlx --for http://h` is kept as the user's.
 
 ## H. 2026-11-18, the images in `docs/assets/`
 

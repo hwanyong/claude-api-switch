@@ -68,13 +68,19 @@ func cliMain(_ args: [String]) -> Int32 {
     case BACKEND_KEY_HELPER_ARG:
         // Claude Code sends this command's stdout as the key, so stdout carries the key or
         // nothing. The usage line goes to stderr.
-        guard rest.count == 1, let kind = BackendKind(rawValue: rest[0]) else {
-            FileHandle.standardError.write(Data("usage: \(BACKEND_KEY_HELPER_ARG) omlx|strata|custom\n".utf8))
+        let withEndpoint = rest.count == 3 && rest[1] == BACKEND_KEY_FOR_ARG
+        guard rest.count == 1 || withEndpoint, let kind = BackendKind(rawValue: rest[0]) else {
+            FileHandle.standardError.write(Data(
+                "usage: \(BACKEND_KEY_HELPER_ARG) omlx|strata|custom \(BACKEND_KEY_FOR_ARG) <base URL>\n".utf8))
             return 2
         }
-        guard let k = backendKey(kind) else { return 1 }
-        print(k)
-        return 0
+        do throws(BackendKeyRefusal) {
+            print(try backendKey(kind, for: withEndpoint ? rest[2] : nil))
+            return 0
+        } catch let e {
+            FileHandle.standardError.write(Data((e.message + "\n").utf8))
+            return 1
+        }
 
     case MANAGED_MCP_ARG:
         return mcpServerMain()

@@ -2,26 +2,23 @@
 # backend-key exit-code table. Prints no key value: only byte counts, exit codes, and
 # grep -c -F -f counts of the key in stdout/stderr.
 # usage: zsh tests/probe_backend_key.sh <claude-switch binary>
-# Reads the real ~/.omlx/settings.json once (read only) for the rows marked with the real file.
+# Every source is a temporary copy (CLAUDE_SWITCH_OMLX_HOME, CLAUDE_SWITCH_STRATA_INSTANCES,
+# CLAUDE_SWITCH_APPSUPPORT_DIR); the real ~/.omlx, ~/.strata and ~/Library are not read.
 BIN=$1
 T=$(mktemp -d)
-# $T holds a copy of the real key for counting, so it is removed however the script ends.
 trap 'rm -rf $T' EXIT
-FAKE="probe-fake-omlx-key-0123456789"
+FAKE="probe-fake-backend-key-0123456789"
 print -r -- "$FAKE" > $T/fake.key
 
-row() {  # row <label> <omlx-home or -> <args...>
+row() {  # row <label> <omlx-home> <args...>
   local label=$1 home=$2; shift 2
-  local -a envs=(CLAUDE_CONFIG_DIR=$T/claude CLAUDE_SWITCH_APPSUPPORT_DIR=$T/app CODEX_HOME=$T/codex
-                 CLAUDE_SWITCH_KEYCHAIN_FILE=$T/fake.key CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata)
-  [[ $home != - ]] && envs+=(CLAUDE_SWITCH_OMLX_HOME=$home)
-  env $envs $BIN "$@" > $T/out 2> $T/err
+  env CLAUDE_CONFIG_DIR=$T/claude CLAUDE_SWITCH_APPSUPPORT_DIR=$T/app CODEX_HOME=$T/codex \
+      CLAUDE_SWITCH_KEYCHAIN_FILE=$T/fake.key CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata \
+      CLAUDE_SWITCH_OMLX_HOME=$home $BIN "$@" > $T/out 2> $T/err
   local rc=$?
-  local keyfile=$T/fake.key
-  [[ $home == - ]] && keyfile=$T/real.key
-  printf '| %s | `%s` | %s | %s | %s | %s |\n' "$label" "backend-key ${*[2,-1]}" $rc \
+  printf '| %s | `%s` | %s | %s | %s | %s |\n' "$label" "${*[1,-1]}" $rc \
     $(wc -c < $T/out | tr -d ' ') $(wc -c < $T/err | tr -d ' ') \
-    "$(grep -c -F -f $keyfile $T/out)/$(grep -c -F -f $keyfile $T/err)"
+    "$(grep -c -F -f $T/fake.key $T/out)/$(grep -c -F -f $T/fake.key $T/err)"
 }
 
 mk() {  # mk <dir> <json>
@@ -35,35 +32,53 @@ mk $T/blank     '{"auth":{"api_key":"   "}}'
 mk $T/number    '{"auth":{"api_key":12345}}'
 mk $T/broken    '{"auth":{"api_key":"'$FAKE'"'
 mkdir -p $T/absent
-
-# The real key file only for counting: read by python, written to a mode-600 file, never printed.
-python3 -I -c 'import json,os,sys; k=json.load(open(os.path.expanduser("~/.omlx/settings.json")))["auth"]["api_key"]; fd=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT,0o600); os.write(fd,k.encode())' $T/real.key
+O=http://127.0.0.1:8000
 
 echo '| 경우 | 명령 | 종료 코드 | stdout 바이트 | stderr 바이트 | 키 출현 stdout/stderr |'
 echo '|---|---|---|---|---|---|'
-row "실제 ~/.omlx (읽기만)"           -          backend-key omlx
-row "auth.api_key 있음"               $T/ok      backend-key omlx
-row "auth 없음"                        $T/noauth  backend-key omlx
-row "auth 에 api_key 없음"             $T/nokey   backend-key omlx
-row "api_key 빈 문자열"                $T/empty   backend-key omlx
-row "api_key 공백만"                   $T/blank   backend-key omlx
-row "api_key 가 숫자"                  $T/number  backend-key omlx
-row "settings.json 이 JSON 아님"       $T/broken  backend-key omlx
-row "settings.json 없음"               $T/absent  backend-key omlx
-for k in official console hybrid lmstudio strata custom unknown; do
-  row "키가 없는 kind"                 $T/ok      backend-key $k
+row "omlx: 주소 같음"                       $T/ok      backend-key omlx --for $O
+row "omlx: 끝에 /"                          $T/ok      backend-key omlx --for $O/
+row "omlx: Codex base_url(/v1)"             $T/ok      backend-key omlx --for $O/v1
+row "omlx: scheme · host 대문자"            $T/ok      backend-key omlx --for HTTP://127.0.0.1:8000
+row "omlx: port 다름"                        $T/ok      backend-key omlx --for http://127.0.0.1:8001
+row "omlx: host 이름 다름(localhost)"        $T/ok      backend-key omlx --for http://localhost:8000
+row "omlx: path 다름"                        $T/ok      backend-key omlx --for $O/v2
+row "omlx: URL 아님"                         $T/ok      backend-key omlx --for not-a-url
+row "omlx: 옛 형식(--for 없음)"              $T/ok      backend-key omlx
+row "omlx: auth 없음"                        $T/noauth  backend-key omlx --for $O
+row "omlx: auth 에 api_key 없음"             $T/nokey   backend-key omlx --for $O
+row "omlx: api_key 빈 문자열"                $T/empty   backend-key omlx --for $O
+row "omlx: api_key 공백만"                   $T/blank   backend-key omlx --for $O
+row "omlx: api_key 가 숫자"                  $T/number  backend-key omlx --for $O
+row "omlx: settings.json 이 JSON 아님"       $T/broken  backend-key omlx --for $O
+row "omlx: settings.json 없음"               $T/absent  backend-key omlx --for $O
+for k in official console hybrid lmstudio; do
+  row "키가 없는 kind"                       $T/ok      backend-key $k --for $O
 done
-mkdir -p $T/strata; print -r -- '{"host":"127.0.0.1","port":18500,"api_key":"'$FAKE'"}' > $T/strata/probe.json
-row "instance 파일에 api_key 있음"    $T/ok      backend-key strata
-rm $T/strata/probe.json
+row "strata: instance 파일 없음"             $T/ok      backend-key strata --for http://127.0.0.1:18500
+mkdir -p $T/strata
+print -r -- '{"host":"127.0.0.1","port":18400,"api_key":"other-instance-key"}' > $T/strata/a.json
+print -r -- '{"host":"127.0.0.1","port":18500,"api_key":"'$FAKE'"}' > $T/strata/b.json
+row "strata: 두 번째 instance 의 주소"       $T/ok      backend-key strata --for http://127.0.0.1:18500
+row "strata: 어느 instance 의 주소도 아님"    $T/ok      backend-key strata --for http://127.0.0.1:18501
+row "strata: 옛 형식"                        $T/ok      backend-key strata
+row "custom: 선언 없음"                      $T/ok      backend-key custom --for http://127.0.0.1:9
 env CLAUDE_CONFIG_DIR=$T/claude CLAUDE_SWITCH_APPSUPPORT_DIR=$T/app CODEX_HOME=$T/codex \
   CLAUDE_SWITCH_KEYCHAIN_FILE=$T/fake.key CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata \
   $BIN custom set --base http://127.0.0.1:9 --token $FAKE > /dev/null 2>&1
-row "선언한 custom 에 token 있음"     $T/ok      backend-key custom
-row "kind 없음"                        $T/ok      backend-key
-row "모르는 kind"                      $T/ok      backend-key foo
-row "인자 두 개"                       $T/ok      backend-key omlx extra
+row "custom: 선언한 base"                    $T/ok      backend-key custom --for http://127.0.0.1:9
+row "custom: base 끝에 /"                    $T/ok      backend-key custom --for http://127.0.0.1:9/
+row "custom: 다른 port"                      $T/ok      backend-key custom --for http://127.0.0.1:10
+row "custom: 옛 형식"                        $T/ok      backend-key custom
+row "kind 없음"                              $T/ok      backend-key
+row "모르는 kind"                            $T/ok      backend-key foo --for $O
+row "--for 값 없음"                          $T/ok      backend-key omlx --for
+row "인자 두 개(--for 아님)"                 $T/ok      backend-key omlx extra
 
-# The real-key run: stdout equals the key in ~/.omlx/settings.json (cmp, no print).
-$BIN backend-key omlx | tr -d '\n' | cmp -s - $T/real.key; echo "real stdout == settings.json auth.api_key: cmp exit $?"
+# The rows with exit 0 print exactly the key: stdout compared with the key file (cmp, no print).
+for args in "omlx --for $O" "strata --for http://127.0.0.1:18500" "custom --for http://127.0.0.1:9"; do
+  env CLAUDE_CONFIG_DIR=$T/claude CLAUDE_SWITCH_APPSUPPORT_DIR=$T/app CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata \
+    CLAUDE_SWITCH_OMLX_HOME=$T/ok $BIN backend-key ${=args} | cmp -s - $T/fake.key
+  echo "backend-key $args: stdout == key file: cmp exit $?"
+done
 echo "usage stderr: $(env CLAUDE_SWITCH_OMLX_HOME=$T/ok $BIN backend-key 2>&1 >/dev/null)"

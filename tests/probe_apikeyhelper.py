@@ -77,7 +77,7 @@ def scenario(name, initial_helper, steps):
                 run("switch", s[0])
         d = json.load(open(settings))
         last = d.get("apiKeyHelper", "키 없음")
-        last = last.replace(BIN, "<bin>") if isinstance(last, str) else last
+        last = last.replace(BIN, "<bin>").replace(BASE, "<mock>") if isinstance(last, str) else last
         store = json.load(open(os.path.join(app, "config.json"))).get("savedApiKeyHelper", "없음")
         kept = d.get("permissions") == {"allow": ["Read"]} and d.get("env", {}).get("MYPRESERVED") == "alive"
         print(f"| {name} | {last} | {store} | {'yes' if kept else 'NO'} |")
@@ -85,7 +85,9 @@ def scenario(name, initial_helper, steps):
         shutil.rmtree(tmp)
 
 
-backend_key_helper = lambda b: f'"{b}" backend-key omlx'
+# The form claude-switch writes since card k30, and the one it wrote before: both are managed.
+backend_key_helper = lambda b: f'"{b}" backend-key omlx --for \'http://127.0.0.1:8000\''
+old_backend_key_helper = lambda b: f'"{b}" backend-key omlx'
 print(f"## {LABEL}")
 print("| 시나리오 | 마지막 apiKeyHelper | Store savedApiKeyHelper | 다른 키 유지 |")
 print("|---|---|---|---|")
@@ -106,6 +108,11 @@ scenario("A→console→[backend-key omlx 기록]→official", A,
 scenario("A→console→[backend-key omlx 기록]→console→official", A,
          [("console",), ("edit", backend_key_helper), ("console",), ("official",)])
 scenario("[backend-key omlx 기록]→official", backend_key_helper(BIN), [("official",)])
+scenario("A→console→[옛 형식 backend-key omlx 기록]→official", A,
+         [("console",), ("edit", old_backend_key_helper), ("official",)])
+scenario("[옛 형식 backend-key omlx 기록]→official", old_backend_key_helper(BIN), [("official",)])
+scenario("/opt/x backend-key omlx --for http://h→console→official", "/opt/x backend-key omlx --for http://h",
+         [("console",), ("official",)])
 scenario("/usr/local/bin/keychain-key-wrapper→console→official", "/usr/local/bin/keychain-key-wrapper",
          [("console",), ("official",)])
 scenario("/opt/backend-key-tool→console→official", "/opt/backend-key-tool", [("console",), ("official",)])

@@ -62,7 +62,7 @@ Developer ID 서명과 공증이 없으므로, 다운로드본은 `install.sh` �
 | `ANTHROPIC_API_KEY` | 예, 삭제만 | 삭제(우선순위를 빼앗기지 않기 위해) | 삭제 |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | 예 | 모델의 실제 `n_ctx` | 삭제 |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 예, `--hard` 일 때만 | 계산한 창을 env 형태로 | 삭제 |
-| `apiKeyHelper`(최상위) | 이 앱이 쓰는 `backend-key <kind>` 와 `keychain-key` 명령 | oMLX, 키가 있는 Strata · 커스텀: `"<app>" backend-key <kind>` | 삭제. 그 전에 있던 사용자의 helper 는 되돌린다 |
+| `apiKeyHelper`(최상위) | 이 앱이 쓰는 `backend-key <kind>` 와 `keychain-key` 명령 | oMLX, 키가 있는 Strata · 커스텀: `"<app>" backend-key <kind> --for '<base URL>'` | 삭제. 그 전에 있던 사용자의 helper 는 되돌린다 |
 | 그 밖의 `env` 키와 최상위 키 | 아니오 | 그대로 | 그대로 |
 
 2026-12-14 에 격리 config 디렉터리와 픽스처 사용자 파일로, 키가 있는 커스텀 엔드포인트로
@@ -178,8 +178,10 @@ claude --settings "/tmp/ccdocs/profiles/custom.json"
 settings 위에 키 단위로 겹치므로, 프로필은 자기가 정하지 않는 관리 키를 모두 `""` 로 쓴다.
 그래서 전역의 토큰 · 모델 · 창 값이 이 세션에 적용되지 않는다. 백엔드가 oMLX 이거나 키가 있는
 Strata · 커스텀 엔드포인트면 파일에 엔드포인트 키가 없다. `apiKeyHelper` 가
-`claude-switch backend-key <kind>` 이고, Claude Code 가 요청할 때 그 명령이 키를 읽는다.
-파일 모드는 0600 이다:
+`claude-switch backend-key <kind> --for <base URL>` 이고, Claude Code 가 요청할 때 그 명령이 키를
+읽는다. 그 백엔드의 주소가 프로필의 base URL 그대로일 때만 키를 낸다. 백엔드의 주소를 바꿨으면
+(`custom set --base`, oMLX 의 port, 다른 Strata instance) `claude-switch profile <kind>` 로 프로필을
+다시 쓴다. 옛 claude-switch 가 쓴 프로필(helper 에 `--for` 가 없다)도 같다. 파일 모드는 0600 이다:
 
 ```
 -rw-------  /tmp/ccdocs/profiles/custom.json
@@ -213,7 +215,7 @@ claude-switch policy omlx                  # 계산한 컨텍스트 창
 
 `claude-switch profile omlx --tool codex` 는 `$CODEX_HOME/ccswitch-omlx.config.toml`
 (기본 `~/.codex`, 모드 0600)을 쓴다. 사용자의 `config.toml` 은 바꾸지 않는다. 파일에 키가
-없다. Codex 가 `claude-switch backend-key omlx` 를 실행해 키를 얻는다.
+없다. Codex 가 `claude-switch backend-key omlx --for <base_url>` 을 실행해 키를 얻는다.
 
 ```sh
 claude-switch profile omlx --tool codex --model Qwen4-35B-A3B-oQ8e-mtp   # `models omlx` 가 낸 id
@@ -334,7 +336,9 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
                                    콘솔 API 키를 macOS 키체인에 저장
   console show | console clear     콘솔 API 키 상태 출력 / 삭제
   keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
-  backend-key omlx|strata|custom   (claude apiKeyHelper: 그 백엔드 파일의 키 출력)
+  backend-key omlx|strata|custom --for <base URL>
+                                       (claude apiKeyHelper: 그 백엔드 파일의 키 출력.
+                                        그 백엔드의 주소가 <base URL> 일 때만)
   mcp-server                       (하이브리드 모드용 stdio MCP 서버)
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    Anthropic 호환 엔드포인트 하나 선언
@@ -412,7 +416,7 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 
 | 규칙 | 코드 위치 |
 | --- | --- |
-| oMLX 키, Strata · 커스텀 엔드포인트 키는 `settings.json` 과 프로필에 복사하지 않는다. `apiKeyHelper`(Codex 는 `auth.command`)가 `claude-switch backend-key <kind>` 를 실행하고, 그 명령이 요청 시점에 그 백엔드의 파일에서 키를 읽는다. 저장한 LM Studio 토큰은 `settings.json` 과 프로필에 적힌다 | `sessionCredential`, `backendKey` |
+| oMLX 키, Strata · 커스텀 엔드포인트 키는 `settings.json` 과 프로필에 복사하지 않는다. `apiKeyHelper`(Codex 는 `auth.command`)가 `claude-switch backend-key <kind> --for <base URL>` 을 실행하고, 그 명령이 요청 시점에 그 백엔드의 파일에서 키를 읽어, 그 백엔드의 주소가 `--for` URL 그대로일 때만 낸다. 저장한 LM Studio 토큰은 `settings.json` 과 프로필에 적힌다 | `sessionCredential`, `backendKey` |
 | 이 앱의 로그와 config에는 평문으로 남기지 않는다: `logEvent` 는 키 이름에 `token` 이나 `key` 가 들어간 필드를 마스킹한다 | `Core.swift` |
 | 메뉴와 CLI는 `first4…last4`, 8자 이하는 `****` 로 출력한다 | `maskSecret` |
 | 키체인은 로그인 상태를 알려고 한 번 읽기만 하고 쓰지 않는다 | `check official`, `gatherStatus` |

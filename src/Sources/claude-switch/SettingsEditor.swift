@@ -5,19 +5,27 @@ struct SettingsFailure: Error { let message: String }
 /// Read-modify-write of ~/.claude/settings.json "env" block (and managed apiKeyHelper).
 /// Never touches any other key. Backups + atomic replace + verify + rollback.
 let MANAGED_KEY_HELPER_ARG = "keychain-key"
-/// `backend-key <kind>`: the key of a local backend, read from that backend's own files.
+/// `backend-key <kind> --for <base URL>`: the key of a backend, read from that backend's own
+/// files, printed only for the base URL the backend is configured with now (`backendKey`).
 let BACKEND_KEY_HELPER_ARG = "backend-key"
+let BACKEND_KEY_FOR_ARG = "--for"
 
-/// True for an apiKeyHelper that claude-switch wrote (`managedApiKeyHelperCommand`):
-/// a quoted executable followed by `keychain-key`, or by `backend-key <kind>`.
+/// True for an apiKeyHelper that claude-switch wrote (`apiKeyHelperLine`): a quoted
+/// executable followed by `keychain-key`, by `backend-key <kind> --for <base URL>` (the URL one shell word), or by
+/// `backend-key <kind>`, the form claude-switch wrote before card k30. That form is still
+/// claude-switch's: `backend-key` refuses it, and treating it as the user's own would save it
+/// in Store and put it back after `switch console`.
 /// Any other value is the user's own and is kept in Store while claude-switch owns the key.
 func isManagedApiKeyHelper(_ v: Any?) -> Bool {
     guard let s = v as? String, s.hasPrefix("\"") else { return false }
     let afterOpen = s.dropFirst()
     guard let close = afterOpen.firstIndex(of: "\"") else { return false }
-    let args = afterOpen[afterOpen.index(after: close)...].split(separator: " ").map(String.init)
+    let args = afterOpen[afterOpen.index(after: close)...]
+        .split(separator: " ", maxSplits: 3).map(String.init)
     if args == [MANAGED_KEY_HELPER_ARG] { return true }
-    return args.count == 2 && args[0] == BACKEND_KEY_HELPER_ARG && BackendKind(rawValue: args[1]) != nil
+    guard args.count == 2 || args.count == 4,
+          args[0] == BACKEND_KEY_HELPER_ARG, BackendKind(rawValue: args[1]) != nil else { return false }
+    return args.count == 2 || (args[2] == BACKEND_KEY_FOR_ARG && !args[3].isEmpty)
 }
 
 func isManagedMcpServerEntry(_ v: Any?) -> Bool {

@@ -120,17 +120,46 @@ The other kinds keep the one-model form.
 
 The key is read at the moment it is needed and is written nowhere by claude-switch.
 
-- A new subcommand `claude-switch backend-key <kind>` prints the key of one backend to stdout
-  and exits 0, or prints nothing and exits 1. For `omlx` it reads `auth.api_key` from
-  `~/.omlx/settings.json`. It is the counterpart of the existing `keychain-key` (Console key).
+- A new subcommand `claude-switch backend-key <kind> --for <base URL>` prints the key of one
+  backend to stdout and exits 0, or prints nothing, writes one line to stderr and exits 1. For
+  `omlx` it reads `auth.api_key` from `~/.omlx/settings.json`. It is the counterpart of the
+  existing `keychain-key` (Console key).
 - A Claude Code profile for `omlx` sets `apiKeyHelper` to
-  `"<claude-switch>" backend-key omlx`. Claude Code sends the helper's output as `X-Api-Key`
+  `"<claude-switch>" backend-key omlx --for 'http://127.0.0.1:8000'`, the URL being the
+  profile's own `ANTHROPIC_BASE_URL`. Claude Code sends the helper's output as `X-Api-Key`
   and `Authorization: Bearer`; oMLX accepts both. The profile holds no `ANTHROPIC_AUTH_TOKEN`.
 - When oMLX's key is changed in its dashboard, the next helper call returns the new key.
-- `isManagedApiKeyHelper` in `SettingsEditor.swift` today matches the string `keychain-key`. It
-  is widened to match both helper subcommands, so the rule added in k13 (the user's own
-  `apiKeyHelper` is saved in `Store` while claude-switch owns that key, and put back afterwards)
-  covers `omlx` too.
+- The key is printed only while the backend is still configured with the `--for` URL (card
+  k30). The base URL is written into the profile when the profile is written, and the key is
+  read at each call, so without this check a profile written for address A sends a key that now
+  belongs to address B to A: `custom set --base B --token TB` after a profile for A, a second
+  Strata instance file, a changed oMLX port.
+
+  | kind | Key printed | Source of the address it is compared with |
+  | --- | --- | --- |
+  | `omlx` | `auth.api_key` | the connect address of `~/.omlx/settings.json` (`server.host`, `server.port`, `tls.enabled`) |
+  | `strata` | `api_key` of the instance file whose `http://host:port` matches, not the first instance in port order | every file in the instance folder |
+  | `custom` | the token declared with `custom set` | its `--base` |
+
+  Comparison: scheme and host lowercased, the scheme's default port written out (80, 443), a
+  trailing `/` removed; the path is compared, query and user info are not. The `--for` URL may
+  also be the base URL followed by `/v1`, the `base_url` of a Codex profile (4.4.2). Host names
+  are not resolved: `localhost` and `127.0.0.1` are different addresses.
+- `backend-key <kind>` without `--for` (the form claude-switch wrote before card k30) prints no key
+  for any kind, `omlx` included, and names the commands that write the helper again
+  (`claude-switch profile <kind>`, `claude-switch profile omlx --tool codex`,
+  `claude-switch switch <kind>`). Keeping the old form for `omlx` would leave two ways of handling
+  the key (decision Q3 rejected that), and oMLX's connect address is not always 127.0.0.1: it is
+  the first address of `server.host`. Profiles, Codex profiles and a `settings.json` written by an
+  older claude-switch therefore send no key until one of those commands is run.
+- `sessionCredential` in `Engine.swift` builds the helper for the session profile, the global
+  switch, the Codex profile and `local command`'s `secret.helper` from the same base URL that is
+  written next to it.
+- `isManagedApiKeyHelper` in `SettingsEditor.swift` matched only the string `keychain-key` before
+  card C2. It matches both helper subcommands, `backend-key` with and without `--for`, so the rule
+  added in k13 (the user's own `apiKeyHelper` is saved in `Store` while claude-switch owns that
+  key, and put back afterwards) covers `omlx` too, and an old-form helper is not saved as the
+  user's own.
 
 `ANTHROPIC_AUTH_TOKEN` has precedence over `apiKeyHelper`, and Claude Code merges the `env`
 of a `--settings` file over `~/.claude/settings.json` key by key, so a token the global settings
@@ -236,7 +265,7 @@ in 4.3.5 from that day's readings.
     "reason": "resident 377k / 2, model window",
     "written": "2026-12-14T10:20:31Z"
   },
-  "apiKeyHelper": "\"/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch\" backend-key omlx",
+  "apiKeyHelper": "\"/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch\" backend-key omlx --for 'http://127.0.0.1:8000'",
   "autoCompactWindow": 188000,
   "env": {
     "ANTHROPIC_API_KEY": "",
@@ -332,14 +361,14 @@ base_url = "http://127.0.0.1:8000/v1"
 
 [model_providers.ccswitch-omlx.auth]
 command = "/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch"
-args = ["backend-key", "omlx"]
+args = ["backend-key", "omlx", "--for", "http://127.0.0.1:8000/v1"]
 ```
 
 | Choice | Reason |
 | --- | --- |
 | a profile file and `codex -p ccswitch-omlx`, not `-c` overrides | 0.177.4 labels `-c` deprecated; the command stays one short argument; the loopback run accepted provider keys in a profile file |
 | provider id `ccswitch-omlx`, not `omlx` | `omlx-cli launch codex_app` writes `[model_providers.omlx]` into `config.toml`. A separate id keeps the two from overwriting each other |
-| `auth.command`, not `env_key` | no key in the file, in the environment, or in the printed command. Same source as 4.3.3 |
+| `auth.command`, not `env_key` | no key in the file, in the environment, or in the printed command. Same source as 4.3.3; `--for` is the `base_url` above, so the key is given only while oMLX is at that address |
 | `model` | `--model`, else `integrations.codex_model` of `~/.omlx/settings.json` (`null` today), else `default_model` of `GET /health`. Codex has no tiers |
 | `model_context_window` in the profile | the profile names one model, so one window is correct for it. `max_context_window` of that model |
 | no `model_catalog_json` | oMLX's launcher writes a catalog so that `/model` can switch among all served models, and to do so it first runs Codex against a loopback listener to capture its built-in instructions. A claude-switch profile names one model. Without a catalog Codex prints `Model metadata for <id> not found. Defaulting to fallback metadata`; card k21 measured it (below); no catalog was added |
@@ -595,7 +624,8 @@ starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell
     "in_output": false,
     "resolved_at": "run time",
     "by": "apiKeyHelper",
-    "helper": ["/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch", "backend-key", "omlx"]
+    "helper": ["/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch", "backend-key", "omlx",
+               "--for", "http://127.0.0.1:8000"]
   },
   "policy": {
     "compact_window": 188000,
@@ -617,7 +647,8 @@ starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell
 
 For `--tool codex` the `argv` is `["/opt/homebrew/bin/codex", "-p", "ccswitch-omlx"]`, or with
 `--mode oneshot` `["/opt/homebrew/bin/codex", "exec", "-p", "ccswitch-omlx"]`, and `secret.by`
-is `model_providers.ccswitch-omlx.auth`.
+is `model_providers.ccswitch-omlx.auth`. `secret.helper` is then the profile's `auth.command`
+followed by `auth.args`, whose `--for` URL is the profile's `base_url` (4.4.2).
 
 Arguments after `--` are appended to `argv` unchanged.
 
@@ -626,7 +657,7 @@ profile comes from:
 
 | Backend | `secret.by` | `files[].holds_secret` |
 | --- | --- | --- |
-| `omlx`, and `strata` or `custom` with a key | `apiKeyHelper` (Codex: `model_providers.ccswitch-omlx.auth`), helper `claude-switch backend-key <kind>`, resolved at run time | `false` |
+| `omlx`, and `strata` or `custom` with a key | `apiKeyHelper` (Codex: `model_providers.ccswitch-omlx.auth`), helper `claude-switch backend-key <kind> --for <base URL>`, resolved at run time | `false` |
 | `strata` or `custom` without a key | `null`; the profile holds a placeholder token that is the kind's name, not a key | `false` |
 | `lmstudio` with a token the user stored | `env ANTHROPIC_AUTH_TOKEN`, resolved at write time | `true` |
 
@@ -824,6 +855,6 @@ option; the options that were not chosen are listed with what they would have co
 | --- | --- | --- | --- |
 | Q1 | Owner of the tier models | oMLX. `~/.omlx/settings.json` `claude_code.*` is read at each use. claude-switch stores no copy; `--opus`, `--sonnet`, `--haiku` apply to one call | storing tiers in `StoreConfig` (a second owner that can differ from oMLX's `claude-*` aliases); oMLX as default with a stored override (two sources to check on every call) |
 | Q2 | Command names | a new group `local` with `status`, `command`, `run`, `check`. The output of the existing commands is unchanged | a group named `agent`; widening `status --json`, `profile` and `check` in place (it would change what present readers of `status --json` get) |
-| Q3 | Key in the command output | never. Output, profile files and environment hold no key; it is read at run time by `backend-key`. Card C8 moves `strata` and `custom` to the same form | a `--with-secret` flag (keys in agent transcripts and logs); `omlx` only (two ways of handling secrets) |
+| Q3 | Key in the command output | never. Output, profile files and environment hold no key; it is read at run time by `backend-key`. Card C8 moves `strata` and `custom` to the same form. Card k30 gives the key only for the base URL the helper was written with (4.3.3) | a `--with-secret` flag (keys in agent transcripts and logs); `omlx` only (two ways of handling secrets) |
 | Q4 | Backends offered for Codex | `omlx` only. Each other backend is offered after a card that runs a real Codex turn against it | offering any backend whose `POST /v1/responses` route exists; offering all |
 | Q5 | Does claude-switch start sessions | yes. `local command` prints the command, `local run` starts the tool with `execve`. Neither starts a server or an application | `local command` only; `local run` for single-shot mode only |

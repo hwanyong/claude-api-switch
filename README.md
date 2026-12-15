@@ -68,7 +68,7 @@ has a key, the `apiKeyHelper` line. (Hybrid mode also adds one entry to `~/.clau
 | `ANTHROPIC_API_KEY` | yes, remove-only | removed, so it cannot win precedence | removed |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | yes | the model's real `n_ctx` | removed |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | yes, only with `--hard` | the derived window, env form | removed |
-| `apiKeyHelper` (top-level) | the `backend-key <kind>` and `keychain-key` commands this app writes | `"<app>" backend-key <kind>` for oMLX, and for Strata or a custom endpoint with a key | removed; a helper of your own that was there before is restored |
+| `apiKeyHelper` (top-level) | the `backend-key <kind>` and `keychain-key` commands this app writes | `"<app>" backend-key <kind> --for '<base URL>'` for oMLX, and for Strata or a custom endpoint with a key | removed; a helper of your own that was there before is restored |
 | other `env` keys and top-level keys | no | left alone | left alone |
 
 Re-verified on 2026-12-14 against an isolated config dir with a fixture user file, switching to
@@ -188,8 +188,11 @@ The file is a complete Claude Code settings file (`env`, `apiKeyHelper`, `autoCo
 Code merges it over your global settings key by key, so the profile writes every managed key it
 does not set as `""`. A global token, model or window therefore does not reach this session. The
 file holds no endpoint key when the backend is oMLX, or Strata or a custom endpoint with a key:
-`apiKeyHelper` is `claude-switch backend-key <kind>`, which reads the key when Claude Code asks
-for it. It is written with mode 0600:
+`apiKeyHelper` is `claude-switch backend-key <kind> --for <base URL>`, which reads the key when
+Claude Code asks for it, and gives it only while that backend is still at the profile's base URL.
+After you change the backend's address (`custom set --base`, oMLX's port, another Strata
+instance), write the profile again with `claude-switch profile <kind>`; a profile written by an
+older claude-switch, whose helper has no `--for`, also needs that. It is written with mode 0600:
 
 ```
 -rw-------  /tmp/ccdocs/profiles/custom.json
@@ -223,7 +226,7 @@ claude-switch policy omlx                  # the derived context window
 
 `claude-switch profile omlx --tool codex` writes `$CODEX_HOME/ccswitch-omlx.config.toml`
 (default `~/.codex`, mode 0600). Your `config.toml` is not touched. The file holds no key: Codex
-runs `claude-switch backend-key omlx` for it.
+runs `claude-switch backend-key omlx --for <base_url>` for it.
 
 ```sh
 claude-switch profile omlx --tool codex --model Qwen4-35B-A3B-oQ8e-mtp   # an id `models omlx` lists
@@ -348,7 +351,9 @@ action runs it shows `hourglass`.
                                    store Console API key in macOS Keychain
   console show | console clear     print status / remove Console API key
   keychain-key                     (claude apiKeyHelper: print Keychain key)
-  backend-key omlx|strata|custom   (claude apiKeyHelper: print that backend's key from its own file)
+  backend-key omlx|strata|custom --for <base URL>
+                                       (claude apiKeyHelper: print that backend's key from its own file,
+                                        only while that backend's address is <base URL>)
   mcp-server                       (claude stdio MCP server for hybrid mode)
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    declare one Anthropic-compatible endpoint
@@ -426,7 +431,7 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 
 | Rule | Where |
 | --- | --- |
-| The oMLX key, and a Strata or custom endpoint key, are not copied into `settings.json` or a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind>`, which reads the key from that backend's own file when asked. An LM Studio token you stored is written into `settings.json` and the profile | `sessionCredential`, `backendKey` |
+| The oMLX key, and a Strata or custom endpoint key, are not copied into `settings.json` or a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind> --for <base URL>`, which reads the key from that backend's own file when asked and prints it only while that backend's address is still the `--for` URL. An LM Studio token you stored is written into `settings.json` and the profile | `sessionCredential`, `backendKey` |
 | The app's own log and config never hold it in plaintext: `logEvent` masks any field whose key contains `token` or `key` | `Core.swift` |
 | Menu and CLI print `first4…last4`, and `****` for keys of 8 characters or fewer | `maskSecret` |
 | The keychain is read once, read-only, to report whether you are logged in; it is never written | `check official`, `gatherStatus` |
