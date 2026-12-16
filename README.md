@@ -125,7 +125,41 @@ Override any input, and the derivation stays honest:
 ```sh
 claude-switch policy strata --sessions 3 --wait 120 --window auto   # warn only, publish no window
 claude-switch policy custom --window 120k --hard                    # pin the env form (beats /autocompact)
-claude-switch policy --json                                         # machine-readable, per backend
+claude-switch policy --json                                         # machine-readable, one JSON document
+```
+
+`policy --json` prints one object, `{"schema_version": 1, "command": "policy", "backends": [...]}`.
+`backends` holds one entry per backend; `policy <kind> --json` prints the same object with that one
+entry. Keys are sorted. A number that is not known is `0` and an unknown `model` is `""`.
+`resident` is present only when the engine residency was measured.
+
+```json
+{
+  "backends" : [
+    {
+      "cold_prefill_seconds" : 300,
+      "compact_window" : 0,
+      "hard" : false,
+      "kind" : "lmstudio",
+      "model" : "",
+      "model_window" : 0,
+      "reason" : "auto",
+      "sessions" : 2,
+      "warnings" : [
+        {
+          "level" : "caution",
+          "text" : "model window unknown: /v1/models reports no n_ctx, so the real window cannot be stated"
+        },
+        {
+          "level" : "info",
+          "text" : "engine residency not measured: no conversation-cache lines in the engine log"
+        }
+      ]
+    }
+  ],
+  "command" : "policy",
+  "schema_version" : 1
+}
 ```
 
 It refuses rather than invents:

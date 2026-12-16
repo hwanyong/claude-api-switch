@@ -117,7 +117,41 @@ strata: window 56k / model 524k · resident 206k/4 slots · 17kB/tok · 194 tok/
 ```sh
 claude-switch policy strata --sessions 3 --wait 120 --window auto   # 창은 쓰지 않고 경고만
 claude-switch policy custom --window 120k --hard                    # env 형태 고정(/autocompact 보다 우선)
-claude-switch policy --json                                         # 백엔드별 기계 판독 출력
+claude-switch policy --json                                         # 기계 판독 출력(JSON 문서 하나)
+```
+
+`policy --json` 은 `{"schema_version": 1, "command": "policy", "backends": [...]}` 객체 하나를
+출력한다. `backends` 는 백엔드마다 항목 하나를 가지며, `policy <kind> --json` 은 같은 객체에 그
+항목 하나만 담는다. 키는 정렬된다. 알 수 없는 수는 `0`, 알 수 없는 `model` 은 `""` 이다.
+`resident` 는 엔진 상주량을 측정했을 때만 있다.
+
+```json
+{
+  "backends" : [
+    {
+      "cold_prefill_seconds" : 300,
+      "compact_window" : 0,
+      "hard" : false,
+      "kind" : "lmstudio",
+      "model" : "",
+      "model_window" : 0,
+      "reason" : "auto",
+      "sessions" : 2,
+      "warnings" : [
+        {
+          "level" : "caution",
+          "text" : "모델 컨텍스트 창 미확인: /v1/models에 n_ctx가 없어 실제 창을 지정할 수 없음"
+        },
+        {
+          "level" : "info",
+          "text" : "엔진 상주량 미측정: 엔진 로그에 conversation cache 기록이 없음"
+        }
+      ]
+    }
+  ],
+  "command" : "policy",
+  "schema_version" : 1
+}
 ```
 
 지어내지 않고 거부하는 경우:

@@ -1,5 +1,8 @@
 import Foundation
 
+/// `schema_version` of `policy --json`, counted apart from the `local` group's.
+private let POLICY_SCHEMA_VERSION = 1
+
 func cliMain(_ args: [String]) -> Int32 {
     func opt(_ name: String) -> String? {
         if let i = args.firstIndex(of: name), i + 1 < args.count { return args[i + 1] }
@@ -313,6 +316,8 @@ func cliMain(_ args: [String]) -> Int32 {
             if args.contains("--statusline") { ov.statusLine = true; touched = true }
             if touched { Store.setPolicy(kind, ov) }
         }
+        // --json prints one document after the loop: one `backends` entry per kind, also for one kind.
+        var entries: [[String: Any]] = []
         for kind in kinds {
             let p = policyFor(kind)
             if args.contains("--json") {
@@ -333,9 +338,7 @@ func cliMain(_ args: [String]) -> Int32 {
                         "log": r.logPath
                     ]
                 }
-                if let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted]) {
-                    print(String(data: data, encoding: .utf8) ?? "")
-                }
+                entries.append(d)
                 continue
             }
             print("\(kind.rawValue): \(policyLine(p))  [\(p.windowReason)]")
@@ -347,6 +350,9 @@ func cliMain(_ args: [String]) -> Int32 {
             print("  publish: " + pub.joined(separator: " + "))
             if let uw = p.userWindow { print("  your settings.json window: " + fmtTokens(uw)) }
             for w in p.warnings { print("  " + (w.level == .danger ? "⛔ " : "⚠ ") + w.text) }
+        }
+        if args.contains("--json") {
+            emitJSON(["schema_version": POLICY_SCHEMA_VERSION, "command": "policy", "backends": entries])
         }
         return 0
 

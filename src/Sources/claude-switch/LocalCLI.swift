@@ -97,7 +97,8 @@ private func jv<T>(_ v: T?) -> Any {
     return v
 }
 
-private func emitJSON(_ obj: [String: Any]) {
+/// One JSON document on stdout, for the `local` group and `policy --json`.
+func emitJSON(_ obj: [String: Any]) {
     guard let d = try? JSONSerialization.data(withJSONObject: obj,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return }
     FileHandle.standardOutput.write(d)
