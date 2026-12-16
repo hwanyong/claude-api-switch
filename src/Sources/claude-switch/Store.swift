@@ -41,9 +41,8 @@ enum Store {
     }
 
     static func save(_ cfg: StoreConfig) {
-        ensureDir(Paths.appSupport)
         guard let data = try? JSONEncoder().encode(cfg) else { return }
-        try? data.write(to: URL(fileURLWithPath: Paths.configFile), options: .atomic)
+        atomicWrite(Paths.configFile, data)
     }
 
     static func savedApiKeyHelper() -> String? {

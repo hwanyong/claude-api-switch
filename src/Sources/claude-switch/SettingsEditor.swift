@@ -96,11 +96,10 @@ final class SettingsEditor {
     @discardableResult
     private func backupCurrent(tag: String) -> String? {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        ensureDir(Paths.backups)
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd-HHmmss"
         let dest = Paths.backups + "/" + df.string(from: Date()) + "-" + tag + ".json"
-        try? data.write(to: URL(fileURLWithPath: dest), options: .atomic)
+        atomicWrite(dest, data)
         // keep newest 20
         let all = listBackups()
         for old in all.dropFirst(20) {
@@ -122,6 +121,7 @@ final class SettingsEditor {
             for attempt in 0..<maxRetries {
                 let doc = try readDoc()
                 let beforeMTime = fileMTime(path)
+                let mode = fileModeToKeep(path)
 
                 var env = (doc["env"] as? [String: Any]) ?? [:]
                 for k in remove { env.removeValue(forKey: k) }
@@ -173,15 +173,17 @@ final class SettingsEditor {
                         throw SettingsFailure(message: "cannot save the existing apiKeyHelper (settings untouched)")
                     }
                 }
-                if !jsonWrite(path, newDoc) {
+                if !jsonWrite(path, newDoc, fileMode: mode) {
                     Store.setSavedApiKeyHelper(priorSaved)
                     throw SettingsFailure(message: "atomic write failed")
                 }
 
                 // Verify read-back.
                 let rollback = {
-                    if let b = backup { try? FileManager.default.removeItem(atPath: self.path)
-                        try? FileManager.default.copyItem(atPath: b, toPath: self.path) }
+                    // Rewritten, not copied: a copy would give settings.json the backup's mode.
+                    if let b = backup, let data = FileManager.default.contents(atPath: b) {
+                        atomicWrite(self.path, data, fileMode: mode)
+                    }
                     Store.setSavedApiKeyHelper(priorSaved)
                 }
                 let check = try readDoc()
@@ -228,7 +230,8 @@ final class SettingsEditor {
             guard let cur = backupCurrent(tag: "pre-restore") else {
                 throw SettingsFailure(message: "cannot read current settings")
             }
-            if !jsonWrite(path, try JSONSerialization.jsonObject(with: data)) {
+            if !jsonWrite(path, try JSONSerialization.jsonObject(with: data),
+                          fileMode: fileModeToKeep(path)) {
                 try? FileManager.default.copyItem(atPath: cur, toPath: path)
                 throw SettingsFailure(message: "restore write failed")
             }
@@ -243,14 +246,10 @@ final class SettingsEditor {
             let mcpPath = Paths.claudeJson
             let fm = FileManager.default
             var doc: [String: Any] = [:]
-            var mode = 0o600
+            let mode = fileModeToKeep(mcpPath)
             let exists = fm.fileExists(atPath: mcpPath)
 
             if exists {
-                if let attrs = try? fm.attributesOfItem(atPath: mcpPath),
-                   let p = attrs[.posixPermissions] as? Int {
-                    mode = p
-                }
                 guard let data = fm.contents(atPath: mcpPath) else {
                     throw SettingsFailure(message: "cannot read \(mcpPath)")
                 }
@@ -282,11 +281,10 @@ final class SettingsEditor {
             var bakPath: String? = nil
             if exists, let raw = fm.contents(atPath: mcpPath) {
                 let bakDir = Paths.backups + "/mcp"
-                ensureDir(bakDir)
                 let df = DateFormatter()
                 df.dateFormat = "yyyy-MM-dd-HHmmss"
                 let dest = bakDir + "/" + df.string(from: Date()) + (enabled ? "-hybrid.bak" : "-unhybrid.bak")
-                try? raw.write(to: URL(fileURLWithPath: dest), options: .atomic)
+                atomicWrite(dest, raw)
                 bakPath = dest
                 if let all = try? fm.contentsOfDirectory(atPath: bakDir).sorted(by: >) {
                     for old in all.dropFirst(10) { try? fm.removeItem(atPath: bakDir + "/" + old) }
@@ -297,9 +295,8 @@ final class SettingsEditor {
                 throw SettingsFailure(message: "atomic write to .claude.json failed")
             }
             if currentHasManagedMcpServer() != enabled {
-                if let b = bakPath {
-                    try? fm.removeItem(atPath: mcpPath)
-                    try? fm.copyItem(atPath: b, toPath: mcpPath)
+                if let b = bakPath, let original = fm.contents(atPath: b) {
+                    atomicWrite(mcpPath, original, fileMode: mode)
                 }
                 throw SettingsFailure(message: ".claude.json verification failed (rolled back)")
             }

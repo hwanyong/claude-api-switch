@@ -103,11 +103,35 @@ enum Paths {
     static let consoleKeychainService = "ClaudeAPISwitch.console"
 }
 
+/// Every write into <AppSupport> comes through here first, so this is where that folder is
+/// kept private (`restrictAppSupport`).
 @discardableResult
 func ensureDir(_ path: String) -> Bool {
     try? FileManager.default.createDirectory(atPath: path,
         withIntermediateDirectories: true, attributes: nil)
+    let root = (Paths.appSupport as NSString).standardizingPath
+    let dir = (path as NSString).standardizingPath
+    if dir == root || dir.hasPrefix(root + "/") { restrictAppSupport() }
     return FileManager.default.fileExists(atPath: path)
+}
+
+/// <AppSupport> is claude-switch's own folder, and its files hold keys or copies of files that
+/// hold keys: folders 0700, files 0600, which also repairs what an earlier build left at 0644.
+/// Only the folders claude-switch writes, one level each, and only regular files: nothing else
+/// under an overridden <AppSupport> is changed, and a symlink's target is left alone.
+private func restrictAppSupport() {
+    let fm = FileManager.default
+    let profiles = Paths.appSupport + "/profiles"
+    chmod(profiles, 0o700)
+    for dir in [Paths.appSupport, Paths.backups, Paths.backups + "/mcp",
+                Paths.profileDir(.claude)] {
+        chmod(dir, 0o700)
+        for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
+            let file = dir + "/" + name
+            var st = stat()
+            if lstat(file, &st) == 0, st.st_mode & S_IFMT == S_IFREG { chmod(file, 0o600) }
+        }
+    }
 }
 
 // MARK: - JSON helpers
@@ -117,32 +141,39 @@ func jsonRead(_ path: String) -> Any? {
     return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
 }
 
+/// Mode of the file at `path` (through a symlink), or 0600 for one that does not exist yet.
+/// For another tool's file: a write keeps what the user set, and a new one may hold a key.
+func fileModeToKeep(_ path: String) -> Int {
+    var st = stat()
+    return stat(path, &st) == 0 ? Int(st.st_mode & 0o777) : 0o600
+}
+
 /// Atomic write: tmp in the same directory, mode set on the tmp, fsync, rename.
-/// The mode goes on the tmp file because rename carries it over: a file that holds
-/// an API key is never briefly readable by the rest of the account.
+/// `mkstemp` creates the tmp 0600 and the mode is set before the first byte, so a file that
+/// holds an API key is never readable by the rest of the account, and rename carries it over.
 @discardableResult
-func atomicWrite(_ path: String, _ data: Data, fileMode: Int = 0o644) -> Bool {
+func atomicWrite(_ path: String, _ data: Data, fileMode: Int = 0o600) -> Bool {
     let dir = (path as NSString).deletingLastPathComponent
     ensureDir(dir)
-    let tmp = path + ".ccswitch.tmp"
+    var template = Array((path + ".ccswitch.XXXXXX").utf8CString)
+    let fd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+    if fd < 0 { return false }
+    let tmp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    let fh = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     do {
-        try data.write(to: URL(fileURLWithPath: tmp))
-        try? FileManager.default.setAttributes([.posixPermissions: fileMode], ofItemAtPath: tmp)
-        if let fh = FileHandle(forWritingAtPath: tmp) { try? fh.synchronize(); try? fh.close() }
+        guard fchmod(fd, mode_t(fileMode)) == 0 else { throw POSIXError(.EPERM) }
+        try fh.write(contentsOf: data)
+        try fh.synchronize()
+        try fh.close()
         // POSIX rename: atomic within the same directory, works if dest exists or not.
-        if rename(tmp, path) != 0 {
-            try? FileManager.default.removeItem(atPath: tmp)
-            return false
-        }
-        return true
-    } catch {
-        try? FileManager.default.removeItem(atPath: tmp)
-        return false
-    }
+        if rename(tmp, path) == 0 { return true }
+    } catch {}
+    unlink(tmp)
+    return false
 }
 
 @discardableResult
-func jsonWrite(_ path: String, _ obj: Any, fileMode: Int = 0o644) -> Bool {
+func jsonWrite(_ path: String, _ obj: Any, fileMode: Int = 0o600) -> Bool {
     let opts: JSONSerialization.WritingOptions = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
     guard let data = try? JSONSerialization.data(withJSONObject: obj, options: opts) else { return false }
     return atomicWrite(path, data, fileMode: fileMode)
@@ -241,12 +272,7 @@ func writeConsoleKey(_ rawKey: String) -> Bool {
     let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !key.isEmpty else { return false }
     if let f = Paths.keychainFileOverride {
-        let dir = (f as NSString).deletingLastPathComponent
-        ensureDir(dir)
-        guard let d = (key + "\n").data(using: .utf8) else { return false }
-        try? d.write(to: URL(fileURLWithPath: f), options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f)
-        return FileManager.default.fileExists(atPath: f)
+        return atomicWrite(f, Data((key + "\n").utf8))
     }
     func esc(_ s: String) -> String {
         s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
@@ -324,12 +350,10 @@ func logEvent(_ event: String, _ fields: [String: Any] = [:]) {
     guard let line = try? JSONSerialization.data(withJSONObject: rec, options: []) else { return }
     var payload = line
     payload.append(Data("\n".utf8))
-    guard let fh = try? FileHandle(forWritingTo: URL(fileURLWithPath: Paths.logFile)) else {
-        try? payload.write(to: URL(fileURLWithPath: Paths.logFile))
-        return
-    }
-    fh.seekToEndOfFile()
-    fh.write(payload)
+    let fd = open(Paths.logFile, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+    if fd < 0 { return }
+    let fh = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    try? fh.write(contentsOf: payload)
     try? fh.close()
 }
 

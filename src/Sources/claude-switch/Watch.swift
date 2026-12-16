@@ -58,12 +58,11 @@ enum Watch {
         return s
     }
     static func save(_ s: WatchState) {
-        ensureDir(Paths.appSupport)
         guard let dec = try? JSONEncoder().encode(s),
               let obj = try? JSONSerialization.jsonObject(with: dec),
               let pretty = try? JSONSerialization.data(withJSONObject: obj,
                    options: [.prettyPrinted, .sortedKeys]) else { return }
-        try? pretty.write(to: URL(fileURLWithPath: path), options: .atomic)
+        atomicWrite(path, pretty)
     }
 
     /// Reuse the residency sample if it is fresher than `maxAge`, else re-read the log.

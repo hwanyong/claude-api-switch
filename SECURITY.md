@@ -11,13 +11,13 @@ Do not open a public issue for a vulnerability.
 
 | Resource | Access | Where |
 | --- | --- | --- |
-| `~/.claude/settings.json` | read, and writes only inside the `env` block and the managed `apiKeyHelper` | `SettingsEditor.swift` |
-| `~/.claude.json` | read, and adds/removes only its own `mcpServers["console-credit"]` entry (`mcp-server`) when switching to/from `hybrid` | `SettingsEditor.swift` |
+| `~/.claude/settings.json` | read, and writes only inside the `env` block and the managed `apiKeyHelper`; a write keeps the file's mode, and a file it creates is `0600` | `SettingsEditor.swift` |
+| `~/.claude.json` | read, and adds/removes only its own `mcpServers["console-credit"]` entry (`mcp-server`) when switching to/from `hybrid`; a write keeps the file's mode, and a file it creates is `0600` | `SettingsEditor.swift` |
 | `~/.claude/.ccswitch.lock` | create, `flock` exclusive lock | `SettingsEditor.swift` |
 | `~/Library/Application Support/ClaudeAPISwitch/profiles/claude/<kind>.json`, `hybrid.mcp.json`, `console-ask.json` | create with mode `0600`; `~/.claude/profiles/` is not read or written | `Engine.swift`, `SessionAsk.swift` |
 | `$CODEX_HOME/ccswitch-omlx.config.toml` (default `~/.codex`) | create with mode `0600`; Codex's `config.toml` is not written | `CodexProfile.swift` |
 | `~/.omlx/settings.json`, `~/.omlx/logs/server.log` | read: host, port, `auth.api_key`, tier models, and the KV size per token from the log | `Discovery.swift` |
-| `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, session profiles, and up to 20 backups | `Core.swift` (`Paths`) |
+| `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, session profiles, up to 20 backups of `settings.json` and up to 10 of `.claude.json`; its folders are `0700` and its files `0600` | `Core.swift` (`Paths`, `restrictAppSupport`) |
 | macOS keychain | read-only lookup of `Claude Safe Storage` (official login state); read/write/delete of `ClaudeAPISwitch.console` when you set or remove a Console API key | `Core.swift`, `Engine.swift`, `CLI.swift` |
 | `~/.strata/data/native-instances/*.json` | read: host, port, api key, model id, engine log path | `Discovery.swift` |
 | `~/.lmstudio/.internal/http-server-config.json`, `lms` | read config, run `lms server start/stop/status` | `Discovery.swift` |
@@ -39,7 +39,8 @@ empty body to `POST /v1/messages` and `POST /v1/responses` to see whether the ro
 | A Strata or custom endpoint without a key gets a placeholder `ANTHROPIC_AUTH_TOKEN`, the kind's name | `sessionCredential` |
 | An LM Studio token you stored is written into the `env` block of `settings.json` and into the session profile | `sessionCredential` |
 | The custom endpoint key and the LM Studio token you enter are stored in plaintext in the app's own `config.json`. No key is written to the log or the menu text: `logEvent` masks any field whose key contains `token` or `key`; the menu and `status` print `maskSecret` output (`first4…last4`, `****` for 8 characters or fewer) | `Store.swift`, `Core.swift` |
-| A session profile can carry a token, so the mode is set on the temp file before the rename: `0600` from the first byte, never briefly world readable | `jsonWrite(_::_:fileMode:)` in `Core.swift` |
+| Every settings, config, profile, backup and key file claude-switch writes goes through one temp file and rename. `mkstemp` creates the temp file `0600` and the final mode is set before the first byte, so a key is never briefly world readable | `atomicWrite` in `Core.swift` |
+| `config.json` and the backups hold keys in plaintext: a backup is a copy of `settings.json` or `.claude.json`. Whenever claude-switch writes into its folder, it sets the folders there to `0700` and the files to `0600`, including what an earlier build left at `0644` | `ensureDir`, `restrictAppSupport` in `Core.swift` |
 | `ANTHROPIC_API_KEY` is removed on every switch to a local endpoint, and a session profile writes every managed key it does not set as `""`, so a leftover key or token in the global settings is not used | `switchTo`, `writeProfileFile` in `Engine.swift` |
 
 ## Trust model

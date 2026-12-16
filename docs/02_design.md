@@ -81,8 +81,8 @@ Claude Code edits the same file, so the write path is `SettingsEditor.apply(set:
 | 3 | change only the `env` dictionary entries named by `set` and `remove` |
 | 4 | recheck the file's mtime; if it moved, sleep 0.3 s and retry, up to 3 attempts |
 | 5 | copy the current file to `~/Library/Application Support/ClaudeAPISwitch/backups/<timestamp>-<tag>.json`, keeping the 20 newest |
-| 6 | `jsonWrite`: write `<path>.ccswitch.tmp` in the same directory, set the POSIX mode on the temp file, `fsync`, then `rename(2)` |
-| 7 | re-read and check every key that must be present and every key that must be gone; on mismatch copy the backup over the file and throw |
+| 6 | `jsonWrite`: `mkstemp` a `<path>.ccswitch.XXXXXX` file (created `0600`) in the same directory, set the mode `settings.json` had before (`0600` if it is new), write, `fsync`, then `rename(2)` |
+| 7 | re-read and check every key that must be present and every key that must be gone; on mismatch write the backup's bytes over the file, with the same mode, and throw |
 
 Two drift notes:
 
