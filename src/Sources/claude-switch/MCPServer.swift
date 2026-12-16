@@ -34,7 +34,7 @@ private func mcpToolDefinitions() -> [[String: Any]] {
                     "files": [
                         "type": "array",
                         "items": ["type": "string"],
-                        "description": "Optional file paths read directly from disk and attached as context. Only files under the workspace (the server's working directory) are read; any other path, including a symlink that leads outside it, is refused with error=\"outside_workspace\"."
+                        "description": "Optional file paths read directly from disk and attached as context. Only files under the workspace (the server's working directory) are read. The call fails and nothing is sent when a path leads outside it (also through a symlink), when the workspace is the home folder or above it, or when a file is a known secret (~/.ssh, ~/.aws, .env, *.pem, id_* and the like)."
                     ],
                     "system": [
                         "type": "string",
@@ -74,15 +74,91 @@ private func pickHybridModel(explicit: String?, cfg: StoreConfig, backend: Backe
     return backend.models.first?.id ?? "claude-sonnet-4-6"
 }
 
-/// Resolves `rawPath` (symlinks followed, `..` removed) and returns it only when it lies under
-/// `workspace`. The comparison is per path component, so `/a/bc` is not under `/a/b`.
-private func resolveInsideWorkspace(_ rawPath: String, workspace: URL) -> String? {
-    let full = rawPath.hasPrefix("/") ? rawPath : (workspace.path as NSString).appendingPathComponent(rawPath)
-    let resolved = URL(fileURLWithPath: full).resolvingSymlinksInPath().standardizedFileURL
-    let root = workspace.resolvingSymlinksInPath().standardizedFileURL.pathComponents
-    let parts = resolved.pathComponents
-    guard parts.count > root.count, Array(parts.prefix(root.count)) == root else { return nil }
-    return resolved.path
+// MARK: - console_analyze file scope
+//
+// The workspace is the server's working directory. A file is read only when the workspace is below
+// the home folder or apart from it, the file lies under the workspace after realpath(3), and it is
+// not a known secret. Folders are compared by device and inode, so another spelling of the same
+// folder (letter case, firmlink) does not pass. SECURITY.md "console_analyze file scope" lists the
+// same rules.
+
+/// Folders under the home folder whose contents are credentials.
+private let SECRET_HOME_DIRS = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".config/gh",
+                                ".config/gcloud", "Library/Keychains"]
+/// File names that hold credentials wherever they are, in lower case.
+private let SECRET_NAMES: Set<String> = [".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+                                         ".htpasswd", ".credentials.json"]
+private let SECRET_SUFFIXES = [".pem", ".key", ".p8", ".p12", ".pfx", ".ppk", ".jks", ".keystore",
+                               ".keychain", ".keychain-db"]
+/// `.env.<x>` files that by convention hold no values.
+private let ENV_TEMPLATES: Set<String> = [".env.example", ".env.sample", ".env.template"]
+
+private struct FileID: Equatable {
+    let device: dev_t
+    let inode: ino_t
+}
+
+/// Identity of the file or folder `path` leads to; nil when there is none.
+private func fileID(_ path: String) -> FileID? {
+    var info = stat()
+    guard stat(path, &info) == 0 else { return nil }
+    return FileID(device: info.st_dev, inode: info.st_ino)
+}
+
+/// realpath(3): every symlink and `..` resolved; nil when the path does not exist.
+private func canonicalPath(_ path: String) -> String? {
+    guard let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
+}
+
+/// The absolute `path` followed by each folder above it, up to `/`.
+private func selfAndAncestors(_ path: String) -> [String] {
+    var chain = [path]
+    var current = path as NSString
+    while current.isAbsolutePath && current.length > 1 {
+        current = current.deletingLastPathComponent as NSString
+        chain.append(current as String)
+    }
+    return chain
+}
+
+private func isSecretName(_ name: String) -> Bool {
+    let n = name.lowercased()
+    if n.hasPrefix(".env.") { return !ENV_TEMPLATES.contains(n) }
+    return n.hasPrefix("id_") || SECRET_NAMES.contains(n) || SECRET_SUFFIXES.contains { n.hasSuffix($0) }
+}
+
+/// Why no file may be read from `workspace`; nil when it can be a scope.
+private func workspaceRefusal(_ workspace: String) -> String? {
+    guard let root = fileID(workspace) else { return "the workspace cannot be checked" }
+    let home = canonicalPath(Paths.home) ?? Paths.home
+    // The data volume leads to the same home folder by a second path (firmlink).
+    let homeAndAbove = selfAndAncestors(home) + selfAndAncestors("/System/Volumes/Data" + home)
+    guard homeAndAbove.contains(where: { fileID($0) == root }) else { return nil }
+    return "the workspace \(workspace) is the home folder or above it; start the session in a project folder"
+}
+
+/// Why the canonical `path`, asked for as `asked`, must not be read; nil when it may.
+private func fileRefusal(asked: String, path: String, workspace: String) -> String? {
+    let folders = selfAndAncestors(path).dropFirst().compactMap { fileID($0) }
+    guard let root = fileID(workspace), folders.contains(root) else {
+        return "resolves to \(path), outside the workspace \(workspace)"
+    }
+    // The app's own folder and the files below also hold keys (SECURITY.md "What the binary touches").
+    let secretDirs = SECRET_HOME_DIRS.map { Paths.home + "/" + $0 } + [Paths.appSupport, Paths.strataInstances]
+    if let dir = secretDirs.first(where: { fileID($0).map(folders.contains) == true }) {
+        return "resolves to \(path), inside the credential folder \(dir)"
+    }
+    let secretFiles = [Paths.claudeJson, Paths.settings, Paths.codexHome + "/auth.json", Paths.omlxSettings,
+                       Paths.home + "/.docker/config.json"]
+    if let id = fileID(path), secretFiles.contains(where: { fileID($0) == id }) {
+        return "resolves to \(path), a settings file that can hold a key"
+    }
+    if [asked, path].contains(where: { isSecretName(($0 as NSString).lastPathComponent) }) {
+        return "resolves to \(path), a file name used for secrets"
+    }
+    return nil
 }
 
 private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isError: Bool) {
@@ -94,21 +170,35 @@ private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isErr
         return ("missing required 'prompt' string", true)
     }
 
+    // Every path is checked before any is read: one refusal ends the call and nothing is sent.
+    let rawFiles = (args["files"] as? [String]) ?? []
+    let cwd = FileManager.default.currentDirectoryPath
+    let workspace = canonicalPath(cwd) ?? cwd
+    let scopeRefusal = rawFiles.isEmpty ? nil : workspaceRefusal(workspace)
+    var files: [(asked: String, path: String?)] = []
+    var refusals: [String] = []
+    for asked in rawFiles {
+        let full = asked.hasPrefix("/") ? asked : (workspace as NSString).appendingPathComponent(asked)
+        let path = canonicalPath(full)
+        if let reason = scopeRefusal ?? path.flatMap({ fileRefusal(asked: asked, path: $0, workspace: workspace) }) {
+            refusals.append("refused \"\(asked)\": \(reason)")
+        } else {
+            files.append((asked, path))
+        }
+    }
+    guard refusals.isEmpty else {
+        return ((["console_analyze sent nothing."] + refusals).joined(separator: "\n"), true)
+    }
+
     let cfg = Store.load()
     let b = discoverConsole(cfg: cfg)
     let chosenModel = pickHybridModel(explicit: args["model"] as? String, cfg: cfg, backend: b)
     let maxTok = min(max((args["max_tokens"] as? Int) ?? 8192, 64), 32768)
 
     var sections: [String] = []
-    let rawFiles = (args["files"] as? [String]) ?? []
     var totalBytes = 0
-    let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    for rawPath in rawFiles {
-        guard let p = resolveInsideWorkspace(rawPath, workspace: workspace) else {
-            sections.append("<file path=\"\(rawPath)\" error=\"outside_workspace\" />")
-            continue
-        }
-        guard let d = FileManager.default.contents(atPath: p) else {
+    for (rawPath, path) in files {
+        guard let p = path, let d = FileManager.default.contents(atPath: p) else {
             sections.append("<file path=\"\(rawPath)\" error=\"unreadable_or_missing\" />")
             continue
         }
