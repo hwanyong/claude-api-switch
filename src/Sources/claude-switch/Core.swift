@@ -193,11 +193,23 @@ struct ProcResult {
 }
 
 func runProcess(_ launch: String, _ args: [String], timeout: TimeInterval = 15) -> ProcResult {
+    runCaptured(launch, args, input: nil, timeout: timeout)
+}
+
+func runProcessStdin(_ launch: String, _ args: [String], input: Data, timeout: TimeInterval = 5) -> ProcResult {
+    runCaptured(launch, args, input: input, timeout: timeout)
+}
+
+/// stdout and stderr are read while the child runs: a child that writes more than the pipe
+/// buffer blocks until someone reads, so reading after exit would run into the timeout.
+private func runCaptured(_ launch: String, _ args: [String], input: Data?, timeout: TimeInterval) -> ProcResult {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: launch)
     p.arguments = args
-    // A child that reads stdin to EOF (`codex exec`) would hang on the caller's open pipe.
-    p.standardInput = FileHandle.nullDevice
+    // Without input the child gets /dev/null: one that reads stdin to EOF (`codex exec`)
+    // would hang on the caller's open pipe.
+    let iPipe: Pipe? = input == nil ? nil : Pipe()
+    p.standardInput = iPipe ?? FileHandle.nullDevice
     let oPipe = Pipe(), ePipe = Pipe()
     p.standardOutput = oPipe
     p.standardError = ePipe
@@ -208,45 +220,31 @@ func runProcess(_ launch: String, _ args: [String], timeout: TimeInterval = 15) 
         sem.signal()
     }
     do { try p.run() } catch { res.err = "\(error)"; return res }
+    // Each reader and the writer have their own thread, so none waits for another.
+    // `out` and `err` are read only after `readers.wait()`.
+    var out = Data(), err = Data()
+    let readers = DispatchGroup()
+    DispatchQueue.global().async(group: readers) { out = oPipe.fileHandleForReading.readDataToEndOfFile() }
+    DispatchQueue.global().async(group: readers) { err = ePipe.fileHandleForReading.readDataToEndOfFile() }
+    if let input, let iPipe {
+        DispatchQueue.global().async {
+            try? iPipe.fileHandleForWriting.write(contentsOf: input)
+            try? iPipe.fileHandleForWriting.close()
+        }
+    }
     if sem.wait(timeout: .now() + timeout) == .timedOut {
         p.terminationHandler = nil
         p.interrupt(); p.terminate()
         res.err = "timeout"
         return res
     }
-    res.out = String(data: oPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    res.err = String(data: ePipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    readers.wait()
+    res.out = String(data: out, encoding: .utf8) ?? ""
+    res.err = String(data: err, encoding: .utf8) ?? ""
     return res
 }
 
 // MARK: - Keychain (Console API key; never written to settings.json or config.json)
-
-func runProcessStdin(_ launch: String, _ args: [String], input: Data, timeout: TimeInterval = 5) -> ProcResult {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: launch)
-    p.arguments = args
-    let iPipe = Pipe(), oPipe = Pipe(), ePipe = Pipe()
-    p.standardInput = iPipe
-    p.standardOutput = oPipe
-    p.standardError = ePipe
-    var res = ProcResult()
-    let sem = DispatchSemaphore(value: 0)
-    p.terminationHandler = { proc in res.code = proc.terminationStatus; sem.signal() }
-    do { try p.run() } catch { res.err = "\(error)"; return res }
-    DispatchQueue.global().async {
-        try? iPipe.fileHandleForWriting.write(contentsOf: input)
-        try? iPipe.fileHandleForWriting.close()
-    }
-    if sem.wait(timeout: .now() + timeout) == .timedOut {
-        p.terminationHandler = nil
-        p.interrupt(); p.terminate()
-        res.err = "timeout"
-        return res
-    }
-    res.out = String(data: oPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    res.err = String(data: ePipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    return res
-}
 
 func readConsoleKey() -> String? {
     if let f = Paths.keychainFileOverride {
@@ -300,30 +298,7 @@ func deleteConsoleKey() -> Bool {
 // MARK: - shell helper with stdin (for chaining the user's own status line)
 
 func runShell(_ cmd: String, input: Data, timeout: TimeInterval = 3) -> ProcResult {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = ["-c", cmd]
-    let iPipe = Pipe(), oPipe = Pipe(), ePipe = Pipe()
-    p.standardInput = iPipe
-    p.standardOutput = oPipe
-    p.standardError = ePipe
-    var res = ProcResult()
-    let sem = DispatchSemaphore(value: 0)
-    p.terminationHandler = { proc in res.code = proc.terminationStatus; sem.signal() }
-    do { try p.run() } catch { res.err = "\(error)"; return res }
-    DispatchQueue.global().async {
-        try? iPipe.fileHandleForWriting.write(contentsOf: input)
-        try? iPipe.fileHandleForWriting.close()
-    }
-    if sem.wait(timeout: .now() + timeout) == .timedOut {
-        p.terminationHandler = nil
-        p.interrupt(); p.terminate()
-        res.err = "timeout"
-        return res
-    }
-    res.out = String(data: oPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    res.err = String(data: ePipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    return res
+    runProcessStdin("/bin/sh", ["-c", cmd], input: input, timeout: timeout)
 }
 
 // MARK: - Logging (secrets masked)
