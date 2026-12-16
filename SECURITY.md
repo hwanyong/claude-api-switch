@@ -43,6 +43,29 @@ empty body to `POST /v1/messages` and `POST /v1/responses` to see whether the ro
 | `config.json` and the backups hold keys in plaintext: a backup is a copy of `settings.json` or `.claude.json`. Whenever claude-switch writes into its folder, it sets the folders there to `0700` and the files to `0600`, including what an earlier build left at `0644` | `ensureDir`, `restrictAppSupport` in `Core.swift` |
 | `ANTHROPIC_API_KEY` is removed on every switch to a local endpoint, and a session profile writes every managed key it does not set as `""`, so a leftover key or token in the global settings is not used | `switchTo`, `writeProfileFile` in `Engine.swift` |
 
+## `console_analyze` file scope
+
+In `hybrid` mode the MCP server reads the paths given in `files` and sends their text to the
+Console API. The rules below are in `MCPServer.swift`. When one path is refused the whole call
+returns a tool error that names each refused path and the reason, and nothing is sent.
+
+| Rule | Detail |
+| --- | --- |
+| Workspace | The server's working directory. It cannot be the home folder or a folder above it (`/Users`, `/`): a session started there attaches no files |
+| Inside the workspace | The path is resolved with `realpath(3)` first, so a symlink or `..` that leads outside is refused. Folders are compared by device and inode |
+| Credential folders | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`, `~/Library/Keychains`, the app's own `Application Support` folder, the Strata instance folder |
+| Settings files with keys | `~/.claude.json`, `~/.claude/settings.json`, `$CODEX_HOME/auth.json`, `~/.omlx/settings.json`, `~/.docker/config.json` |
+| Hard links | A file with more than one hard link is refused, because one of its names can be a credential file |
+| File names, any folder, letter case ignored | `.env` and `.env.*` (not `.env.example`, `.env.sample`, `.env.template`), `.envrc`, `id_*`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `.credentials.json`, `credentials`, `credentials.json`, `credentials.toml`, `secrets.json`, `secrets.toml`, `secrets.yaml`, `secrets.yml`, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`, `*.keychain`, `*.keychain-db` |
+
+Limits of these rules:
+
+- A secret kept under any other name or folder inside the workspace is read and sent.
+- A file system that does not report hard link counts (a network share can do this) hides a hard
+  link from the rule above.
+- The rules cover what this server reads. Text the session puts in `prompt` or `system` is sent
+  as given.
+
 ## Trust model
 
 The app runs as your user, with your user's permissions, and it edits a file your

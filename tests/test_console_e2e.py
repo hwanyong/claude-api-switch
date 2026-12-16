@@ -101,9 +101,9 @@ def main():
         env["CLAUDE_SWITCH_CONSOLE_BASE"] = base_url
         env["CLAUDE_SWITCH_KEYCHAIN_FILE"] = kc_file
 
-        def run(args, stdin_text=None, expect=0):
+        def run(args, stdin_text=None, expect=0, cwd=None):
             p = subprocess.run([BIN] + args, input=stdin_text, text=True,
-                               capture_output=True, env=env, timeout=10)
+                               capture_output=True, env=env, cwd=cwd, timeout=10)
             assert p.returncode == expect, f"cmd={args} rc={p.returncode}\nout={p.stdout}\nerr={p.stderr}"
             return p.stdout
 
@@ -201,7 +201,8 @@ def main():
                 "name": "console_models", "arguments": {}
             }}),
         ]) + "\n"
-        mcp_out = run(["mcp-server"], stdin_text=rpc_lines)
+        # console_analyze reads only under the server's working directory.
+        mcp_out = run(["mcp-server"], stdin_text=rpc_lines, cwd=tmp)
         mcp_msgs = [json.loads(line) for line in mcp_out.strip().split("\n") if line.strip()]
         assert len(mcp_msgs) == 4, mcp_msgs
         assert mcp_msgs[1]["result"]["tools"][0]["name"] == "console_analyze"

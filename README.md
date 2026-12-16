@@ -86,6 +86,17 @@ env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEF
 A switch applies to **new** `claude` processes. A session that is already running
 keeps the environment it started with; the menu says so in its header.
 
+## Hybrid mode: which files `console_analyze` reads
+
+The files named in a `console_analyze` call go to the Console API, so the server reads only files
+under the session's working directory. It refuses the call, and sends nothing, when:
+
+- the working directory is the home folder or a folder above it,
+- a path leads outside the working directory, also through a symlink or `..`,
+- a file is a known secret, such as anything in `~/.ssh` or `~/.aws`, `.env`, `*.pem` or `id_*`.
+
+The full list and its limits are in [SECURITY.md](SECURITY.md#console_analyze-file-scope).
+
 ## The context policy
 
 `claude-switch policy strata` on a real Mac Studio with a Strata engine loaded:

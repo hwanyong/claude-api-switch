@@ -80,6 +80,17 @@ env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEF
 전환은 **새로 시작하는** `claude` 프로세스에만 적용된다. 이미 실행 중인 세션은 시작할 때의
 환경을 유지한다. 메뉴 머리줄이 그 사실을 적는다.
 
+## 하이브리드 모드: `console_analyze` 가 읽는 파일
+
+`console_analyze` 호출에 적힌 파일은 Console API 로 전송되므로, 서버는 세션 작업 폴더 아래의
+파일만 읽는다. 다음 경우에는 호출을 도구 오류로 거절하고 아무것도 보내지 않는다.
+
+- 작업 폴더가 홈 폴더이거나 그 위의 폴더다.
+- 경로가 작업 폴더 밖을 가리킨다. symlink 와 `..` 를 거친 경로도 같다.
+- 알려진 비밀 파일이다. 예: `~/.ssh` · `~/.aws` 안의 파일, `.env`, `*.pem`, `id_*`.
+
+전체 목록과 이 규칙이 막지 못하는 경우는 [SECURITY.md](SECURITY.md#console_analyze-file-scope) 에 있다.
+
 ## 컨텍스트 정책
 
 모델을 실은 Mac Studio에서 `claude-switch policy strata` 를 돌린 출력:

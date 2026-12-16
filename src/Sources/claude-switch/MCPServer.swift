@@ -86,8 +86,10 @@ private func pickHybridModel(explicit: String?, cfg: StoreConfig, backend: Backe
 private let SECRET_HOME_DIRS = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".config/gh",
                                 ".config/gcloud", "Library/Keychains"]
 /// File names that hold credentials wherever they are, in lower case.
-private let SECRET_NAMES: Set<String> = [".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
-                                         ".htpasswd", ".credentials.json"]
+private let SECRET_NAMES: Set<String> = [".env", ".envrc", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+                                         ".htpasswd", ".credentials.json", "credentials", "credentials.json",
+                                         "credentials.toml", "secrets.json", "secrets.toml", "secrets.yaml",
+                                         "secrets.yml"]
 private let SECRET_SUFFIXES = [".pem", ".key", ".p8", ".p12", ".pfx", ".ppk", ".jks", ".keystore",
                                ".keychain", ".keychain-db"]
 /// `.env.<x>` files that by convention hold no values.
@@ -139,8 +141,9 @@ private func workspaceRefusal(_ workspace: String) -> String? {
     return "the workspace \(workspace) is the home folder or above it; start the session in a project folder"
 }
 
-/// Why the canonical `path`, asked for as `asked`, must not be read; nil when it may.
-private func fileRefusal(asked: String, path: String, workspace: String) -> String? {
+/// Why the file opened at the canonical `path`, asked for as `asked`, must not be read; nil when it
+/// may. `info` is fstat(2) of the open descriptor, so it describes the file that would be read.
+private func fileRefusal(asked: String, path: String, info: stat, workspace: String) -> String? {
     let folders = selfAndAncestors(path).dropFirst().compactMap { fileID($0) }
     guard let root = fileID(workspace), folders.contains(root) else {
         return "resolves to \(path), outside the workspace \(workspace)"
@@ -152,8 +155,13 @@ private func fileRefusal(asked: String, path: String, workspace: String) -> Stri
     }
     let secretFiles = [Paths.claudeJson, Paths.settings, Paths.codexHome + "/auth.json", Paths.omlxSettings,
                        Paths.home + "/.docker/config.json"]
-    if let id = fileID(path), secretFiles.contains(where: { fileID($0) == id }) {
+    let id = FileID(device: info.st_dev, inode: info.st_ino)
+    if secretFiles.contains(where: { fileID($0) == id }) {
         return "resolves to \(path), a settings file that can hold a key"
+    }
+    // A second hard link can name a credential file from inside the workspace.
+    if info.st_mode & S_IFMT == S_IFREG && info.st_nlink > 1 {
+        return "resolves to \(path), a file with more than one hard link"
     }
     if [asked, path].contains(where: { isSecretName(($0 as NSString).lastPathComponent) }) {
         return "resolves to \(path), a file name used for secrets"
@@ -170,35 +178,35 @@ private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isErr
         return ("missing required 'prompt' string", true)
     }
 
-    // Every path is checked before any is read: one refusal ends the call and nothing is sent.
+    // Every file is opened, checked and read before any request: one refusal ends the call.
     let rawFiles = (args["files"] as? [String]) ?? []
     let cwd = FileManager.default.currentDirectoryPath
     let workspace = canonicalPath(cwd) ?? cwd
     let scopeRefusal = rawFiles.isEmpty ? nil : workspaceRefusal(workspace)
-    var files: [(asked: String, path: String?)] = []
-    var refusals: [String] = []
-    for asked in rawFiles {
-        let full = asked.hasPrefix("/") ? asked : (workspace as NSString).appendingPathComponent(asked)
-        let path = canonicalPath(full)
-        if let reason = scopeRefusal ?? path.flatMap({ fileRefusal(asked: asked, path: $0, workspace: workspace) }) {
-            refusals.append("refused \"\(asked)\": \(reason)")
-        } else {
-            files.append((asked, path))
-        }
-    }
-    guard refusals.isEmpty else {
-        return ((["console_analyze sent nothing."] + refusals).joined(separator: "\n"), true)
-    }
-
-    let cfg = Store.load()
-    let b = discoverConsole(cfg: cfg)
-    let chosenModel = pickHybridModel(explicit: args["model"] as? String, cfg: cfg, backend: b)
-    let maxTok = min(max((args["max_tokens"] as? Int) ?? 8192, 64), 32768)
-
     var sections: [String] = []
+    var refusals: [String] = []
     var totalBytes = 0
-    for (rawPath, path) in files {
-        guard let p = path, let d = FileManager.default.contents(atPath: p) else {
+    for rawPath in rawFiles {
+        if let reason = scopeRefusal {
+            refusals.append("refused \"\(rawPath)\": \(reason)")
+            continue
+        }
+        let full = rawPath.hasPrefix("/") ? rawPath : (workspace as NSString).appendingPathComponent(rawPath)
+        // O_NOFOLLOW_ANY: a symlink put into the resolved path afterwards makes open(2) fail.
+        let path = canonicalPath(full)
+        let fd = path.map { open($0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY) } ?? -1
+        defer { if fd >= 0 { close(fd) } }
+        var info = stat()
+        guard let path, fd >= 0, fstat(fd, &info) == 0 else {
+            sections.append("<file path=\"\(rawPath)\" error=\"unreadable_or_missing\" />")
+            continue
+        }
+        if let reason = fileRefusal(asked: rawPath, path: path, info: info, workspace: workspace) {
+            refusals.append("refused \"\(rawPath)\": \(reason)")
+            continue
+        }
+        guard info.st_mode & S_IFMT == S_IFREG, 
+              let d = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data() else {
             sections.append("<file path=\"\(rawPath)\" error=\"unreadable_or_missing\" />")
             continue
         }
@@ -213,6 +221,15 @@ private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isErr
         totalBytes += d.count
         sections.append("<file path=\"\(rawPath)\">\n\(text)\n</file>")
     }
+    guard refusals.isEmpty else {
+        return ((["console_analyze sent nothing."] + refusals).joined(separator: "\n"), true)
+    }
+
+    let cfg = Store.load()
+    let b = discoverConsole(cfg: cfg)
+    let chosenModel = pickHybridModel(explicit: args["model"] as? String, cfg: cfg, backend: b)
+    let maxTok = min(max((args["max_tokens"] as? Int) ?? 8192, 64), 32768)
+
     sections.append(prompt)
     let fullPrompt = sections.joined(separator: "\n\n")
 
