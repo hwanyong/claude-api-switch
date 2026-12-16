@@ -593,7 +593,7 @@ starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell
 `--format shell` prints exactly one line, quoted for `/bin/sh`:
 
 ```
-'/opt/homebrew/bin/claude' --settings '/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json'
+'/opt/homebrew/bin/claude' --settings '/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json'
 ```
 
 `--format json`:
@@ -613,12 +613,12 @@ starts nothing. Defaults: `--tool claude`, `--mode interactive`, `--format shell
     "sonnet": "Qwen4-35B-A3B-oQ4e-mtp",
     "haiku": "Qwen4-35B-A3B-oQ4e-mtp"
   },
-  "argv": ["/opt/homebrew/bin/claude", "--settings", "/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json", "-p"],
+  "argv": ["/opt/homebrew/bin/claude", "--settings", "/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json", "-p"],
   "prompt": { "position": "append", "stdin": true },
   "env": {},
-  "shell": "'/opt/homebrew/bin/claude' --settings '/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json' -p",
+  "shell": "'/opt/homebrew/bin/claude' --settings '/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json' -p",
   "files": [
-    { "path": "/Users/uhd/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json", "mode": "0600", "holds_secret": false }
+    { "path": "/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/omlx.json", "mode": "0600", "holds_secret": false }
   ],
   "secret": {
     "in_output": false,
