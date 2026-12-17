@@ -354,6 +354,10 @@ for 1234, refused for another port and for the old form without `--for`. With th
 `probe_key_binding.sh`, `probe_backend_key.sh` and `test_console_e2e.py` exited 0; the four shell
 probes write the stand-in Keychain file as a JSON object now.
 
+The menu items Set LM Studio token… and Remove LM Studio token (added after the run above) were
+built but not opened: the menu bar is not started on the Mac Studio. `probe_keychain_tokens.sh`
+exited 0 with that build.
+
 ## H. 2026-11-18, the images in `docs/assets/`
 
 The capture ran against an isolated instance, not against a real `~/.claude`. The instance

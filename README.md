@@ -458,7 +458,7 @@ The screenshots above were captured with an earlier version: its rows are flat, 
 | ⚠ Left in the global files … | shown only when an earlier version left items there: their names and how to remove them |
 | Official Claude API | select |
 | Console API Credit | full session or hybrid, their models, Copy new-session command, the `cc-ask` items, set and remove the key |
-| Local Engines | LM Studio, Strata and oMLX with `(serving)` or `(stopped)`; under oMLX its three tier models, any note from discovery, and two copy items (Claude Code, Codex); Model, Server, Context / compaction, and Copy new-session command (LM Studio, Strata) |
+| Local Engines | LM Studio, Strata and oMLX with `(serving)` or `(stopped)`; under oMLX its three tier models, any note from discovery, and two copy items (Claude Code, Codex); Model, Server, Set LM Studio token… (with `(stored)` when the Keychain holds one; the field starts empty and an empty entry stores nothing), Remove LM Studio token (enabled only while one is stored), Context / compaction, and Copy new-session command (LM Studio, Strata) |
 | Custom endpoint | select, models, Copy new-session command, set and remove the endpoint |
 | Check status now | runs detection again |
 | Tools & History | live token load, Open settings.json (in your text editor), Open log, install the CLI shortcuts |

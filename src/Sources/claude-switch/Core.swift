@@ -255,6 +255,10 @@ enum KeychainItem: String {
     case console = "ClaudeAPISwitch.console"     // Console API key (`console set`)
     case custom = "ClaudeAPISwitch.custom"       // custom endpoint key (`custom set --token`)
     case lmstudio = "ClaudeAPISwitch.lmstudio"   // LM Studio API token
+
+    /// The lines the CLI and the menu report when a write or a delete of this item fails.
+    var writeFailure: String { "cannot store the token in the Keychain (\(rawValue))" }
+    var deleteFailure: String { "cannot remove the token from the Keychain (\(rawValue))" }
 }
 
 private func readKeychainFile(_ path: String) -> [String: String] {
@@ -402,6 +406,13 @@ let STRINGS: [String: (String, String)] = [
     "menu.server": ("Server", "서버"),
     "menu.lm.start": ("Start LM Studio server", "LM Studio 서버 시작"),
     "menu.lm.stop": ("Stop LM Studio server", "LM Studio 서버 중지"),
+    "menu.lm.token.set": ("Set LM Studio token…", "LM Studio 토큰 설정…"),
+    "menu.lm.token.clear": ("Remove LM Studio token", "LM Studio 토큰 지우기"),
+    "dialog.lm.token.info": ("LM Studio API token, saved in macOS Keychain only:",
+                             "LM Studio API 토큰 (macOS 키체인에만 저장):"),
+    "dialog.lm.token.stored": ("A token is stored. A new one replaces it:",
+                               "저장된 토큰이 있다. 새 토큰을 넣으면 바뀐다:"),
+    "note.lm.token.empty": ("No token entered; nothing stored.", "토큰을 넣지 않아 저장하지 않았다."),
     "menu.strata.launch": ("Launch Strata app", "Strata 앱 실행"),
     "menu.refresh": ("Check status now", "지금 상태 점검"),
     "menu.newsession": ("Copy new-session command", "새 세션 실행 명령 복사"),
@@ -411,6 +422,7 @@ let STRINGS: [String: (String, String)] = [
     "menu.quit": ("Quit", "종료"),
     "state.serving": ("serving", "응답 중"),
     "state.down": ("stopped", "꺼짐"),
+    "state.stored": ("stored", "저장됨"),
     "state.nokey": ("no key", "키 없음"),
     "state.unknown": ("unknown", "확인 필요"),
     "state.newsession": ("Applies to sessions started with claude-switch run",

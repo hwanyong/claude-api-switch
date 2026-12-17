@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     var omlxTiers: [OMLXTier: String] = [:]
     /// Whether `codex` is on PATH: the Codex copy item is disabled without it (4.6).
     var codexInstalled = false
+    /// Whether the Keychain holds LM Studio's token, read with each refresh (`security` runs off the
+    /// main thread) and after the menu sets or removes it. "Remove LM Studio token" needs it.
+    var lmTokenStored = false
 
     // MARK: lifecycle
 
@@ -71,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             tiers[.sonnet] = om?.sonnetModel
             tiers[.haiku] = om?.haikuModel
             let codex = findTool("codex") != nil
+            let lmToken = readKeychainKey(.lmstudio) != nil
             let res = strataResidency()
             let seen = watch ? scanSessions(minutes: 120, limit: 8) : []
             let live = watch ? Watch.live() : []
@@ -84,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 self.loads = merged
                 self.omlxTiers = tiers
                 self.codexInstalled = codex
+                self.lmTokenStored = lmToken
                 self.lastGather = Date()
                 self.refreshing = false
                 self.setIcon(st.selected.kind)
@@ -375,6 +380,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         serverItem.submenu = serverSub
         locSub.addItem(serverItem)
 
+        // LM Studio's API token in the Keychain (`ClaudeAPISwitch.lmstudio`). The menu shows only
+        // whether one is stored (`lmTokenStored`); "Remove" is enabled only then (`validateMenuItem`).
+        let setTok = NSMenuItem(title: T("menu.lm.token.set"), action: #selector(doSetLMStudioToken(_:)), keyEquivalent: "")
+        setTok.target = self
+        if lmTokenStored { setTok.attributedTitle = colored(T("menu.lm.token.set"), "  (\(T("state.stored")))") }
+        locSub.addItem(setTok)
+        let clrTok = NSMenuItem(title: T("menu.lm.token.clear"), action: #selector(doClearLMStudioToken(_:)), keyEquivalent: "")
+        clrTok.target = self
+        locSub.addItem(clrTok)
+
         // Local context / compaction policy submenu
         let ctxItem = NSMenuItem(title: T("menu.context"), action: nil, keyEquivalent: "")
         let ctxSub = NSMenu()
@@ -549,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// The copy items of 4.6 are enabled while their backend is serving, and the Codex one
     /// also needs `codex` on PATH. Every other item keeps AppKit's default (enabled).
     func validateMenuItem(_ mi: NSMenuItem) -> Bool {
+        if mi.action == #selector(doClearLMStudioToken(_:)) { return lmTokenStored }
         guard mi.action == #selector(doCopySessionCommand(_:)) else { return true }
         guard let d = mi.representedObject as? [String: String],
               let kind = BackendKind(rawValue: d["kind"] ?? ""),
@@ -756,6 +772,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         logEvent("console.set", ["key": typedKey.isEmpty ? (existing ?? "") : typedKey, "model": m])
         return true
+    }
+
+    /// Asks for LM Studio's API token and stores it with `writeKeychainKey`, as `lmstudio token set`
+    /// does. The field starts empty: a stored token is never shown, only said to exist.
+    @objc func doSetLMStudioToken(_ s: NSMenuItem) {
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        let alert = NSAlert()
+        if let ic = alertSymbolIcon("key.horizontal.fill") { alert.icon = ic }
+        alert.messageText = T("menu.lmstudio")
+        alert.informativeText = T(lmTokenStored ? "dialog.lm.token.stored" : "dialog.lm.token.info")
+        alert.addButton(withTitle: T("ui.ok"))
+        alert.addButton(withTitle: T("ui.cancel"))
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { rebuildMenu(); return }
+        let token = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty {
+            lastResult = "✗ " + T("note.lm.token.empty")
+        } else if writeKeychainKey(.lmstudio, token) {
+            lmTokenStored = true
+            logEvent("lmstudio.token.set")
+            lastResult = "✓ " + T("menu.lm.token.set")
+        } else {
+            lastResult = "✗ " + KeychainItem.lmstudio.writeFailure
+        }
+        lastGather = nil
+        refreshAsync()
+        rebuildMenu()
+    }
+
+    /// Removes LM Studio's API token with `deleteKeychainKey`, as `lmstudio token clear` does.
+    @objc func doClearLMStudioToken(_ s: NSMenuItem) {
+        if deleteKeychainKey(.lmstudio) {
+            lmTokenStored = false
+            logEvent("lmstudio.token.clear")
+            lastResult = "✓ " + T("menu.lm.token.clear")
+        } else {
+            lastResult = "✗ " + KeychainItem.lmstudio.deleteFailure
+        }
+        lastGather = nil
+        refreshAsync()
+        rebuildMenu()
     }
 
     @objc func doSetConsoleKey(_ s: NSMenuItem) {

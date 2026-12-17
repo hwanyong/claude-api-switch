@@ -68,7 +68,7 @@ private func lmstudioTokenMain(_ rest: [String]) -> Int32 {
                         command: "lmstudio token", json: false)
         }
         guard writeKeychainKey(item, t) else {
-            return fail(SessionFailure(.cannotWrite, "cannot store the token in the Keychain (\(item.rawValue))"),
+            return fail(SessionFailure(.cannotWrite, item.writeFailure),
                         command: "lmstudio token", json: false)
         }
         logEvent("lmstudio.token.set")
@@ -80,7 +80,7 @@ private func lmstudioTokenMain(_ rest: [String]) -> Int32 {
         return stored ? 0 : 1
     default:
         guard deleteKeychainKey(item) else {
-            return fail(SessionFailure(.cannotWrite, "cannot remove the token from the Keychain (\(item.rawValue))"),
+            return fail(SessionFailure(.cannotWrite, item.deleteFailure),
                         command: "lmstudio token", json: false)
         }
         logEvent("lmstudio.token.clear")

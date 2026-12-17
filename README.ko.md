@@ -441,7 +441,7 @@ lines in the engine log`. 체크 표시는 `Custom endpoint`에 있고 `Official
 | ⚠ Left in the global files … | 이전 판이 남긴 항목이 있을 때만 표시한다. 항목의 이름과 지우는 방법 |
 | Official Claude API | 선택 |
 | Console API Credit | 전체 세션 · 하이브리드 선택, 그 모델 선택, Copy new-session command, `cc-ask` 항목, API 키 설정 · 삭제 |
-| Local Engines | LM Studio · Strata · oMLX 를 `(serving)` 또는 `(stopped)` 와 함께 표시. oMLX 아래에 티어 모델 세 개, 감지가 남긴 note, 복사 항목 두 개(Claude Code, Codex). 그 아래에 Model, Server, Context / compaction, Copy new-session command(LM Studio, Strata) |
+| Local Engines | LM Studio · Strata · oMLX 를 `(serving)` 또는 `(stopped)` 와 함께 표시. oMLX 아래에 티어 모델 세 개, 감지가 남긴 note, 복사 항목 두 개(Claude Code, Codex). 그 아래에 Model, Server, LM Studio 토큰 설정…(키체인에 토큰이 있으면 `(저장됨)` 표시. 입력 칸은 비어 있고 빈 값은 저장하지 않는다), LM Studio 토큰 지우기(토큰이 저장되어 있을 때만 켜진다), Context / compaction, Copy new-session command(LM Studio, Strata) |
 | Custom endpoint | 백엔드 선택, 모델 선택, Copy new-session command, 엔드포인트 설정 · 삭제 |
 | Check status now | 감지를 다시 실행 |
 | Tools & History | 실시간 토큰 부하, Open settings.json(텍스트 편집기로 열기), Open log, CLI 단축 명령 설치 |
