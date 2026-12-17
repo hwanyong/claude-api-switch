@@ -9,7 +9,14 @@
 # Everything runs in a work folder under $TMPDIR: HOME, CLAUDE_CONFIG_DIR, CLAUDE_SWITCH_APPSUPPORT_DIR,
 # CLAUDE_SWITCH_OMLX_HOME, CODEX_HOME, CLAUDE_SWITCH_STRATA_INSTANCES, CLAUDE_SWITCH_KEYCHAIN_FILE and
 # CLAUDE_SWITCH_CONSOLE_BASE are all in it, and tests/mock_cred_origin.py on 127.0.0.1 stands for oMLX,
-# a custom endpoint and the Console API. No real Strata, LM Studio or Anthropic server is asked.
+# a custom endpoint and the Console API. No real Strata or Anthropic server is asked. A real LM Studio is:
+# `status` (for the `leftovers` regions) GETs http://127.0.0.1:1234/v1/models and
+# /api/v0/models, the fixed last port of `lmPortCandidates` (Discovery.swift:443). Those are reads: no
+# command here reaches `startLMStudioServer` (Discovery.swift:477, called only from `startServer`,
+# Engine.swift:434, which only `switch` and `run` use, Engine.swift:492) or loads a model. The binary
+# `lms` is not run either: `findLmsBinary` (Discovery.swift:406) looks under $HOME/.lmstudio/bin, which is
+# empty here, then /usr/local/bin and /opt/homebrew/bin. A region stores only the lines before the first
+# backend line of `status`, so what that LM Studio answers is never stored.
 # A value that differs between runs is replaced by one fixed text before it is stored; `norm` below is the
 # only place that does it: the work folder -> /Users/you, the binary path -> its /Applications path, the
 # mock's random port -> the port the document shows, the `written` time of a profile and `elapsed_ms`.

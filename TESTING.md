@@ -420,7 +420,11 @@ The work folder is a new directory under `$TMPDIR` with `HOME`, `CLAUDE_CONFIG_D
 `CLAUDE_SWITCH_APPSUPPORT_DIR`, `CLAUDE_SWITCH_OMLX_HOME`, `CODEX_HOME`,
 `CLAUDE_SWITCH_STRATA_INSTANCES`, `CLAUDE_SWITCH_KEYCHAIN_FILE` and `CLAUDE_SWITCH_CONSOLE_BASE` set to
 it, and `tests/mock_cred_origin.py` on a free port stands for oMLX, the custom endpoint and the Console
-API. The language of the printed text is the `language` key of `config.json` (`en` for `README.md` and
+API. No real Strata or Anthropic server is asked. A real LM Studio is: `status` sends a
+read (`GET /v1/models`, `GET /api/v0/models`) to port 1234. No command of the script starts a server or loads
+a model (`startLMStudioServer` is reached only from `switch` and `run`), `lms` itself is not run because
+`findLmsBinary` looks under the temporary `HOME`, and a region stores only the lines before the first
+backend line of `status`. The language of the printed text is the `language` key of `config.json` (`en` for `README.md` and
 `docs/04`, `ko` for `README.ko.md`).
 
 Values that differ between runs are replaced by one fixed text in `norm` of the script: the work
