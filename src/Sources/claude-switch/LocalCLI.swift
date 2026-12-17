@@ -8,8 +8,6 @@ import Foundation
 // holds a key (decision Q3).
 
 private let LOCAL_SCHEMA_VERSION = 1
-/// Kinds for which `isLocalKind` can be true (4.5.1).
-private let LOCAL_KINDS: [BackendKind] = [.omlx, .lmstudio, .strata, .custom]
 private let CHECK_PROMPT = "Reply with the single word OK."
 
 private func exitCode(_ code: SessionFailure.Code) -> Int32 {
@@ -22,71 +20,6 @@ private func exitCode(_ code: SessionFailure.Code) -> Int32 {
     case .roundTripFailed: return 76  // EX_PROTOCOL
     case .keyUnavailable: return 77   // EX_NOPERM
     }
-}
-
-// MARK: - arguments
-
-struct LocalArgs {
-    var positional: [String] = []
-    var values: [String: String] = [:]
-    var flags: Set<String> = []
-    /// Everything after `--`, passed to the tool unchanged.
-    var passthrough: [String] = []
-}
-
-/// Splits `args` by the subcommand's known flags. An unknown flag or a flag without its value
-/// is a usage error (exit 64).
-func parseLocalArgs(_ args: [String], valued: Set<String>,
-                            flags: Set<String>) throws(SessionFailure) -> LocalArgs {
-    var out = LocalArgs()
-    var i = 0
-    while i < args.count {
-        let a = args[i]
-        if a == "--" {
-            out.passthrough = Array(args[(i + 1)...])
-            return out
-        }
-        if valued.contains(a) {
-            guard i + 1 < args.count else { throw SessionFailure(.usage, "\(a) needs a value") }
-            out.values[a] = args[i + 1]
-            i += 2
-            continue
-        }
-        if flags.contains(a) {
-            out.flags.insert(a)
-            i += 1
-            continue
-        }
-        if a.hasPrefix("-") {
-            throw SessionFailure(.usage, "unknown flag: \(a)",
-                                 candidates: (valued.union(flags)).sorted())
-        }
-        out.positional.append(a)
-        i += 1
-    }
-    return out
-}
-
-/// The value of `flag`, which must be one of `allowed`; `fallback` when the flag is absent.
-private func choice(_ a: LocalArgs, _ flag: String, _ allowed: [String],
-                    fallback: String) throws(SessionFailure) -> String {
-    let v = a.values[flag] ?? fallback
-    guard allowed.contains(v) else {
-        throw SessionFailure(.usage, "bad \(flag): \(v)", candidates: allowed)
-    }
-    return v
-}
-
-/// The `<kind>` argument: exactly one, one of the local kinds.
-private func localKind(_ a: LocalArgs) throws(SessionFailure) -> BackendKind {
-    let names = LOCAL_KINDS.map(\.rawValue)
-    guard a.positional.count == 1 else {
-        throw SessionFailure(.usage, "one <kind> is required", candidates: names)
-    }
-    guard let k = BackendKind(rawValue: a.positional[0]), LOCAL_KINDS.contains(k) else {
-        throw SessionFailure(.usage, "unknown kind: \(a.positional[0])", candidates: names)
-    }
-    return k
 }
 
 // MARK: - output
@@ -109,14 +42,14 @@ private func printErr(_ s: String) {
     FileHandle.standardError.write(Data((s + "\n").utf8))
 }
 
-/// Reports `e` and returns its exit code. With `json` the failure document goes to stdout;
-/// otherwise one line goes to stderr. `extra` adds keys to the document. `schemaVersion` is the
+/// Reports `e` and returns its exit code: the one error rule of every subcommand (card k47).
+/// With `json` the failure document goes to stdout; otherwise one line goes to stderr. `extra` adds keys to the document. `schemaVersion` is the
 /// counter of the command's own document; `nil` is the `local` group's.
 func fail(_ e: SessionFailure, command: String, json: Bool, schemaVersion: Int? = nil,
           extra: [String: Any] = [:]) -> Int32 {
     let code = exitCode(e.code)
     guard json else {
-        printErr("claude-switch \(command): \(e.message)")
+        printErr("claude-switch" + (command.isEmpty ? "" : " " + command) + ": " + e.message)
         if let c = e.candidates { printErr("  candidates: " + c.joined(separator: ", ")) }
         return code
     }
@@ -183,48 +116,17 @@ private func toolJSON(_ t: ToolInfo) -> [String: Any] {
     ["installed": t.path != nil, "path": jv(t.path), "version": jv(t.version)]
 }
 
-// MARK: - entry
-
-func localMain(_ args: [String]) -> Int32 {
-    let sub = args.first ?? ""
-    let rest = Array(args.dropFirst())
-    switch sub {
-    case "status": return localStatus(rest)
-    case "command": return localCommand(rest)
-    case "run": return localRun(rest)
-    case "check": return localCheck(rest)
-    default:
-        let json = args.contains("--json") || args.contains("json")
-        return fail(SessionFailure(.usage, "unknown subcommand: \(sub)",
-                                   candidates: ["status", "command", "run", "check"]),
-                    command: "local", json: json)
-    }
-}
-
 // MARK: - local status (4.5.2)
 
-private func localStatus(_ args: [String]) -> Int32 {
-    let cmd = "local status"
-    let json = args.contains("--json")
-    let a: LocalArgs
-    do throws(SessionFailure) {
-        a = try parseLocalArgs(args, valued: ["--kind"], flags: ["--serving", "--json"])
-        guard a.positional.isEmpty, a.passthrough.isEmpty else {
-            throw SessionFailure(.usage, "unexpected argument: \((a.positional + a.passthrough).joined(separator: " "))")
-        }
-    } catch let e {
-        return fail(e, command: cmd, json: json)
-    }
+func localStatus(_ a: ParsedArgs) throws(SessionFailure) -> Int32 {
+    let cmd = CLICommand.localStatus.rawValue
+    let json = a.flags.contains("--json")
     let cfg = Store.load()
     var kinds: [BackendKind] = [.omlx, .lmstudio, .strata]
     if cfg.custom?.base.isEmpty == false { kinds.append(.custom) }
-    if let k = a.values["--kind"] {
-        guard let kind = BackendKind(rawValue: k), LOCAL_KINDS.contains(kind) else {
-            return fail(SessionFailure(.usage, "unknown kind: \(k)", candidates: LOCAL_KINDS.map(\.rawValue)),
-                        command: cmd, json: json)
-        }
+    if let kind = a.kind {
         guard kinds.contains(kind) else {
-            return fail(SessionFailure(.absent, "\(k): not declared (custom set --base URL)"), command: cmd, json: json)
+            throw SessionFailure(.absent, "\(kind.rawValue): not declared (custom set --base URL)")
         }
         kinds = [kind]
     }
@@ -413,13 +315,13 @@ private struct PreparedCommand {
     var shell: String { argv.map(shellQuote).joined(separator: " ") }
 }
 
-private let SESSION_VALUED: Set<String> = ["--tool", "--tier", "--model", "--opus", "--sonnet", "--haiku"]
-
-/// Shared by `local command`, `local run` and `local check --tool claude|codex`: the checks
-/// that need no request first (kind, flags, tool installed and offered), then one discovery,
-/// then the profile through `writeSessionProfile`, the function `profile <kind>` calls.
-private func prepareCommand(kind: BackendKind, tool: SessionTool, mode: SessionMode, a: LocalArgs,
-                            passthrough: [String]) throws(SessionFailure) -> PreparedCommand {
+/// The session request of `--tool`, `--model`, the oMLX tier flags (`SESSION_VALUED`) and
+/// `--statusline` / `--no-statusline`. Shared by `profile`, `local command`, `local run` and
+/// `local check --tool claude|codex`. Tier flags belong to oMLX Claude Code sessions only, and a
+/// tool the kind does not offer (`codexOffered`) is refused before any request.
+func sessionRequest(kind: BackendKind, _ a: ParsedArgs) throws(SessionFailure) -> SessionRequest {
+    let tool = SessionTool(rawValue: try choice(a, "--tool", SessionTool.allCases.map(\.rawValue),
+                                                fallback: "claude")) ?? .claude
     var req = SessionRequest(kind: kind, tool: tool, model: a.values["--model"])
     let tierFlags = ["--tier", "--opus", "--sonnet", "--haiku"].filter { a.values[$0] != nil }
     if !tierFlags.isEmpty && (kind != .omlx || tool == .codex) {
@@ -430,7 +332,19 @@ private func prepareCommand(kind: BackendKind, tool: SessionTool, mode: SessionM
         req.tier = OMLXTier(rawValue: t) ?? .opus
         for t in OMLXTier.allCases { req.overrides[t] = a.values["--" + t.rawValue] }
     }
+    if tool == .claude && a.flags.contains("--no-statusline") { req.statusLine = false }
+    if tool == .claude && a.flags.contains("--statusline") && req.statusLine == nil { req.statusLine = true }
     if tool == .codex, let refused = codexOffered(kind) { throw refused }
+    return req
+}
+
+/// Shared by `local command`, `local run` and `local check --tool claude|codex`: the checks
+/// that need no request first (`sessionRequest`, tool installed), then one discovery, then the
+/// profile through `writeSessionProfile`, the function `profile <kind>` calls.
+private func prepareCommand(_ req: SessionRequest, mode: SessionMode,
+                            passthrough: [String]) throws(SessionFailure) -> PreparedCommand {
+    let tool = req.tool
+    let kind = req.kind
     guard let exe = findTool(tool.rawValue) else {
         throw SessionFailure(.toolUnavailable, "\(tool.rawValue) is not installed (not on PATH)")
     }
@@ -448,7 +362,9 @@ private func prepareCommand(kind: BackendKind, tool: SessionTool, mode: SessionM
 /// The `shell` line of `local command <kind> --tool <tool>` with no other flag: the menu's
 /// copy items (4.6) take it from here, so the menu and the command print the same line.
 func localCommandShell(kind: BackendKind, tool: SessionTool) throws(SessionFailure) -> String {
-    try prepareCommand(kind: kind, tool: tool, mode: .interactive, a: LocalArgs(), passthrough: []).shell
+    var a = ParsedArgs()
+    a.values["--tool"] = tool.rawValue
+    return try prepareCommand(try sessionRequest(kind: kind, a), mode: .interactive, passthrough: []).shell
 }
 
 /// Where the session's key comes from (4.5.3 `secret`). Never the key itself (decision Q3).
@@ -514,51 +430,39 @@ private func commandJSON(_ c: PreparedCommand) -> [String: Any] {
     ]
 }
 
-private func localCommand(_ args: [String]) -> Int32 {
-    let cmd = "local command"
-    let json = args.firstIndex(of: "--format").map { $0 + 1 < args.count && args[$0 + 1] == "json" } ?? false
-    do throws(SessionFailure) {
-        let a = try parseLocalArgs(args, valued: SESSION_VALUED.union(["--mode", "--format"]), flags: [])
-        let format = try choice(a, "--format", ["shell", "json"], fallback: "shell")
-        let kind = try localKind(a)
-        let tool = SessionTool(rawValue: try choice(a, "--tool", SessionTool.allCases.map(\.rawValue),
-                                                    fallback: "claude")) ?? .claude
-        let mode = SessionMode(rawValue: try choice(a, "--mode", ["interactive", "oneshot"],
-                                                    fallback: "interactive")) ?? .interactive
-        let c = try prepareCommand(kind: kind, tool: tool, mode: mode, a: a, passthrough: a.passthrough)
-        if format == "json" {
-            emitJSON(commandJSON(c))
-        } else {
-            print(c.shell)
-        }
-        return 0
-    } catch let e {
-        return fail(e, command: cmd, json: json)
-    }
+/// `ParsedArgs.kind` of a spec whose kind is `.required`. The parser has checked it, so a
+/// missing kind here is a table error; it is still reported as a usage error, not a crash.
+func requiredKind(_ a: ParsedArgs) throws(SessionFailure) -> BackendKind {
+    guard let k = a.kind else { throw SessionFailure(.usage, "one <kind> is required") }
+    return k
 }
 
-private func localRun(_ args: [String]) -> Int32 {
-    let cmd = "local run"
-    let argv: [String]
-    do throws(SessionFailure) {
-        let a = try parseLocalArgs(args, valued: SESSION_VALUED.union(["-p", "--cwd"]), flags: ["--stdin"])
-        let kind = try localKind(a)
-        let tool = SessionTool(rawValue: try choice(a, "--tool", SessionTool.allCases.map(\.rawValue),
-                                                    fallback: "claude")) ?? .claude
-        let prompt = a.values["-p"]
-        if prompt != nil && a.flags.contains("--stdin") {
-            throw SessionFailure(.usage, "-p and --stdin exclude each other")
-        }
-        let mode: SessionMode = (prompt != nil || a.flags.contains("--stdin")) ? .oneshot : .interactive
-        if let dir = a.values["--cwd"], !FileManager.default.changeCurrentDirectoryPath(dir) {
-            throw SessionFailure(.usage, "--cwd: cannot enter \(dir)")
-        }
-        let c = try prepareCommand(kind: kind, tool: tool, mode: mode, a: a, passthrough: a.passthrough)
-        argv = c.argv + (prompt.map { [$0] } ?? [])
-    } catch let e {
-        return fail(e, command: cmd, json: false)
+func localCommand(_ a: ParsedArgs) throws(SessionFailure) -> Int32 {
+    let format = try choice(a, "--format", ["shell", "json"], fallback: "shell")
+    let mode = SessionMode(rawValue: try choice(a, "--mode", ["interactive", "oneshot"],
+                                                fallback: "interactive")) ?? .interactive
+    let c = try prepareCommand(try sessionRequest(kind: try requiredKind(a), a), mode: mode,
+                               passthrough: a.passthrough)
+    if format == "json" {
+        emitJSON(commandJSON(c))
+    } else {
+        print(c.shell)
     }
-    return fail(execTool(argv), command: cmd, json: false)
+    return 0
+}
+
+func localRun(_ a: ParsedArgs) throws(SessionFailure) -> Int32 {
+    let prompt = a.values["-p"]
+    if prompt != nil && a.flags.contains("--stdin") {
+        throw SessionFailure(.usage, "-p and --stdin exclude each other")
+    }
+    let mode: SessionMode = (prompt != nil || a.flags.contains("--stdin")) ? .oneshot : .interactive
+    let req = try sessionRequest(kind: try requiredKind(a), a)
+    if let dir = a.values["--cwd"], !FileManager.default.changeCurrentDirectoryPath(dir) {
+        throw SessionFailure(.usage, "--cwd: cannot enter \(dir)")
+    }
+    let c = try prepareCommand(req, mode: mode, passthrough: a.passthrough)
+    throw execTool(c.argv + (prompt.map { [$0] } ?? []))
 }
 
 /// Replaces this process with `argv`: stdin, stdout, stderr, signals and the exit code are the
@@ -571,30 +475,19 @@ private func execTool(_ argv: [String]) -> SessionFailure {
 
 // MARK: - run (docs/05 5.4)
 
-private let RUN_KINDS: [BackendKind] = BackendKind.allCases.filter { $0 != .unknown }
-
 /// `run [<kind>] [-- claude arguments]`: starts `claude` on <kind>, or on the selected backend.
 /// The profile is written again each time, because the port or the model can have changed. A
-/// backend that does not serve is an error; official is never started in its place.
-func runMain(_ args: [String]) -> Int32 {
-    let argv: [String]
-    do throws(SessionFailure) {
-        argv = try runArgv(args)
-    } catch let e {
-        return fail(e, command: "run", json: false)
-    }
-    return fail(execTool(argv), command: "run", json: false)
+/// backend that does not serve is an error; official is never started in its place. Returns
+/// only through a thrown failure: on success this process becomes `claude`.
+func runMain(_ a: ParsedArgs) throws(SessionFailure) -> Int32 {
+    throw execTool(try runArgv(a))
 }
 
-private func runArgv(_ args: [String]) throws(SessionFailure) -> [String] {
-    let a = try parseLocalArgs(args, valued: [], flags: [])
-    guard a.positional.count <= 1 else {
-        throw SessionFailure(.usage, "unexpected argument: \(a.positional.dropFirst().joined(separator: " ")) "
-                             + "(claude arguments go after --)")
-    }
-    let kind = a.positional.first.map(BackendKind.init(rawValue:)) ?? Store.load().selectedKind
-    guard let kind, RUN_KINDS.contains(kind) else {
-        throw SessionFailure(.usage, "unknown kind: \(a.positional.first ?? "")", candidates: RUN_KINDS.map(\.rawValue))
+private func runArgv(_ a: ParsedArgs) throws(SessionFailure) -> [String] {
+    let stored = Store.load().selectedKind
+    guard let kind = a.kind ?? (BackendKind.named.contains(stored) ? stored : nil) else {
+        throw SessionFailure(.usage, "the selected kind is \(stored.rawValue); name a <kind>",
+                             candidates: BackendKind.named.map(\.rawValue))
     }
     guard let exe = findTool("claude") else {
         throw SessionFailure(.toolUnavailable, "claude is not installed (not on PATH)")
@@ -611,14 +504,13 @@ private func runArgv(_ args: [String]) throws(SessionFailure) -> [String] {
 
 // MARK: - local check (4.5.5)
 
-private func localCheck(_ args: [String]) -> Int32 {
-    let cmd = "local check"
-    let json = args.contains("--json")
+/// Reports its own failures (`fail` with the fields gathered so far), so it does not throw.
+func localCheck(_ a: ParsedArgs) -> Int32 {
+    let cmd = CLICommand.localCheck.rawValue
+    let json = a.flags.contains("--json")
     var fields: [String: Any] = [:]
     do throws(SessionFailure) {
-        let a = try parseLocalArgs(args, valued: ["--tool", "--model", "--timeout"], flags: ["--json"])
-        guard a.passthrough.isEmpty else { throw SessionFailure(.usage, "local check takes no -- arguments") }
-        let kind = try localKind(a)
+        let kind = try requiredKind(a)
         let tool = try choice(a, "--tool", ["api", "claude", "codex"], fallback: "api")
         let timeoutArg = a.values["--timeout"] ?? "120"
         guard let timeout = TimeInterval(timeoutArg), timeout > 0 else {
@@ -630,8 +522,9 @@ private func localCheck(_ args: [String]) -> Int32 {
         if tool == "api" {
             r = try checkAPI(kind: kind, model: a.values["--model"], timeout: timeout, fields: &fields)
         } else {
-            r = try checkTool(kind: kind, tool: SessionTool(rawValue: tool) ?? .claude, a: a, timeout: timeout,
-                              fields: &fields)
+            var sub = a
+            sub.values["--tool"] = tool
+            r = try checkTool(try sessionRequest(kind: kind, sub), timeout: timeout, fields: &fields)
         }
         if let e = r { return fail(e, command: cmd, json: json, extra: fields) }
     } catch let e {
@@ -656,14 +549,11 @@ private func checkAPI(kind: BackendKind, model: String?, timeout: TimeInterval,
                       fields: inout [String: Any]) throws(SessionFailure) -> SessionFailure? {
     let src = discoverForSession(kind)
     let b = src.backend
-    guard b.present else { throw SessionFailure(.absent, "\(kind.rawValue): not installed or not declared") }
+    guard b.present else { throw absentFailure(b) }
     if kind == .omlx, src.requestKey?.isEmpty ?? true {
         throw SessionFailure(.keyUnavailable, "omlx: no auth.api_key in \(Paths.omlxSettings)")
     }
-    guard b.serving else {
-        let why = b.notes.last.map { " (\($0))" } ?? ""
-        throw SessionFailure(.notServing, "\(kind.rawValue): not serving at \(b.base ?? "-")\(why)")
-    }
+    guard b.serving else { throw notServingFailure(b) }
     let ids = b.models.map(\.id)
     let sel: String
     if kind == .omlx {
@@ -693,8 +583,9 @@ private func checkAPI(kind: BackendKind, model: String?, timeout: TimeInterval,
 }
 
 /// `--tool claude|codex`: the oneshot command of `local command`, run with the fixed prompt.
-private func checkTool(kind: BackendKind, tool: SessionTool, a: LocalArgs, timeout: TimeInterval,
+private func checkTool(_ req: SessionRequest, timeout: TimeInterval,
                        fields: inout [String: Any]) throws(SessionFailure) -> SessionFailure? {
+    let tool = req.tool
     let work = NSTemporaryDirectory() + "ccswitch-check-" + UUID().uuidString
     guard ensureDir(work) else { throw SessionFailure(.cannotWrite, "cannot create \(work)") }
     defer { try? FileManager.default.removeItem(atPath: work) }
@@ -702,7 +593,7 @@ private func checkTool(kind: BackendKind, tool: SessionTool, a: LocalArgs, timeo
     let extra = tool == .claude
         ? ["--output-format", "json"]
         : ["--skip-git-repo-check", "--ephemeral", "-C", work, "-o", lastMessage]
-    let c = try prepareCommand(kind: kind, tool: tool, mode: .oneshot, a: a, passthrough: extra)
+    let c = try prepareCommand(req, mode: .oneshot, passthrough: extra)
     fields["model"] = jv(c.profile.model)
     let started = Date()
     let r = runProcess(c.argv[0], Array(c.argv.dropFirst()) + [CHECK_PROMPT], timeout: timeout)

@@ -479,17 +479,19 @@ action runs it shows `hourglass`.
 ```
   status [--json]                  selected backend, backend of plain `claude`, detection
   list                             supported backends
-  switch <kind> [--model id|auto]  select the backend `run` starts
-                                   (official|console|hybrid|lmstudio|strata|custom|omlx)
+  switch <kind> [--model id|auto] [--no-autostart]
+                                   select the backend `run` starts
+                                   (official|console|hybrid|lmstudio|strata|omlx|custom)
   run [<kind>] [-- claude args]    start claude on the selected backend, or on <kind>
   ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
-  sessions [--all] [--json]        list Claude Code session IDs for -s
-  install-cli                      install cc-ask & claude-switch into ~/.local/bin
+  sessions [--all] [--limit N] [--json]
+                                   list Claude Code session IDs for -s
+  install-cli [--dir DIR]          install cc-ask & claude-switch into ~/.local/bin
   console set [--key K|--stdin] [--model id]
                                    store Console API key in macOS Keychain
   console show | console clear     print status / remove Console API key
   keychain-key                     (claude apiKeyHelper: print Keychain key)
-  backend-key omlx|strata|custom|lmstudio --for <base URL>
+  backend-key lmstudio|strata|omlx|custom --for <base URL>
                                    (claude apiKeyHelper: print that backend's key, from its own file or the Keychain,
                                     only while that backend's address is <base URL>)
   mcp-server                       (claude stdio MCP server for hybrid mode)
@@ -501,7 +503,8 @@ action runs it shows `hourglass`.
   lmstudio token show | clear      say whether one is stored / remove it
   models <kind>                    detected models (n_ctx / max_input_tokens)
   check <kind>                     POST /v1/messages round trip
-  profile <kind> [--model id]      write a session profile + print its command
+  profile <kind> [--model id] [--statusline|--no-statusline]
+                                   write a session profile + print its command
   profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
                                    tiers from oMLX settings.json; flags apply to this profile only
   profile omlx --tool codex [--model id]
@@ -519,6 +522,17 @@ action runs it shows `hourglass`.
   watch [--minutes N] [--json]     per-session context token load
   statusline                       (claude statusLine hook: stdin JSON -> one line)
 ```
+
+The command table in `src/Sources/claude-switch/CLIArgs.swift` (`CLICommand`) declares, for each
+subcommand, the flags that take a value, the flags that take none, and whether it takes a `<kind>`;
+one parser reads it for every subcommand. A usage error (unknown command, subcommand or flag, a
+valued flag without its value, a kind the command does not take, an extra argument) exits 64 with
+one line on stderr. A command that takes `--json` (`local command`: `--format json`) prints one
+JSON error document on stdout instead (`ok: false`, `error.code: "usage"`). A valued flag also
+takes `--flag=value`. For `ask`, a prompt word that starts with `-` goes after `--`. The kind lists
+in this text come from the cases of `BackendKind`. `profile`, `models` and `check` report an absent
+backend (exit 66) and one that does not serve (exit 69) as different lines on stderr, and `profile`
+reports a profile it cannot write (exit 73): the exit codes of the `local` group.
 
 For multi-session setups, `install.sh` (or `claude-switch install-cli`) installs `cc-ask` into `~/.local/bin` so a specific session ID (or unique prefix) can be queried via single-shot Console credit (`-p`) without colliding with sibling sessions:
 

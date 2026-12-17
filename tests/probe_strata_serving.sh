@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Card k44 run: under which conditions `claude-switch profile strata` ends with
-# "cannot write profile (backend not serving?)". One Strata-like mock (tests/mock_strata_models.py)
+# Card k44 run: under which conditions `claude-switch profile strata` fails (before card k47 every
+# failure printed "cannot write profile (backend not serving?)"). One Strata-like mock (tests/mock_strata_models.py)
 # on 127.0.0.1; CLAUDE_SWITCH_STRATA_INSTANCES and every claude-switch folder are under the work
 # folder, so the real ~/.strata is not read and no request goes to a real Strata.
 # usage: zsh tests/probe_strata_serving.sh <claude-switch binary> <empty work folder> [runs]
@@ -88,9 +88,11 @@ done
 
 P=$(free_port); inst $P > $T/strata/p.json; mock $P 0
 pids=(); fail=0
-for k in $(seq 1 $N); do $BIN profile strata > $T/par.$k 2>&1 & pids+=($!); done
+# Each run's exit code goes to its own file: since card k47 `profile` names the cause on stderr, so
+# the failure is counted by the exit code, not by one message.
+for k in $(seq 1 $N); do ( $BIN profile strata > $T/par.$k 2>&1; echo $? > $T/par.$k.rc ) & pids+=($!); done
 wait $pids
-for k in $(seq 1 $N); do grep -q "cannot write" $T/par.$k && fail=$((fail+1)); done
+for k in $(seq 1 $N); do [[ $(<$T/par.$k.rc) == 0 ]] || fail=$((fail+1)); done
 echo "| $N runs at the same time on one mock | $N | $fail | - |"
 
 # The instance file is rewritten in place (open with O_TRUNC, then write) while the runs read it.

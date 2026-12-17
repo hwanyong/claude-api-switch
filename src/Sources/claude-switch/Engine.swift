@@ -713,6 +713,17 @@ struct SessionProfile {
     let credential: SessionCredential
 }
 
+/// The failure of a backend whose app, instance file or declaration is not found.
+func absentFailure(_ b: Backend) -> SessionFailure {
+    SessionFailure(.absent, "\(b.kind.rawValue): not installed or not declared")
+}
+
+/// The failure of a backend that is present but did not answer, with the last discovery note.
+func notServingFailure(_ b: Backend) -> SessionFailure {
+    let why = b.notes.last.map { " (\($0))" } ?? ""
+    return SessionFailure(.notServing, "\(b.kind.rawValue): not serving at \(b.base ?? "-")\(why)")
+}
+
 /// Writes the profile of `r` from one discovery `src`. Checks run before anything is written:
 /// the tool is offered on the kind, the backend is present, oMLX's key can be read, the
 /// backend serves, and every requested model is listed.
@@ -723,16 +734,11 @@ func writeSessionProfile(_ r: SessionRequest, source src: SessionBackend) throws
                               codexName: p.name, claudeOptions: [], credential: p.credential)
     }
     let b = src.backend
-    guard b.present else {
-        throw SessionFailure(.absent, "\(r.kind.rawValue): not installed or not declared")
-    }
+    guard b.present else { throw absentFailure(b) }
     if r.kind == .omlx, src.omlxSettings?.key?.isEmpty ?? true {
         throw SessionFailure(.keyUnavailable, "omlx: no auth.api_key in \(Paths.omlxSettings)")
     }
-    guard b.serving else {
-        let why = b.notes.last.map { " (\($0))" } ?? ""
-        throw SessionFailure(.notServing, "\(r.kind.rawValue): not serving at \(b.base ?? "-")\(why)")
-    }
+    guard b.serving else { throw notServingFailure(b) }
     var omlx: OMLXSessionModels? = nil
     if r.kind == .omlx {
         do {
@@ -770,12 +776,13 @@ func roundTrip(_ src: SessionBackend, model: String, timeout: TimeInterval) -> R
                      elapsedMs: Int(Date().timeIntervalSince(started) * 1000))
 }
 
-func checkBackend(_ kind: BackendKind) -> SwitchResult {
-    let src = discoverForSession(kind)
+/// `check <kind>`: up to four round trips on one discovery `src`. A backend that is absent or
+/// does not serve is a failure, not a round trip.
+func checkBackend(_ src: SessionBackend) throws(SessionFailure) -> SwitchResult {
     let b = src.backend
-    guard b.serving, b.base != nil else {
-        return SwitchResult(ok: false, message: "\(kind.rawValue): not serving")
-    }
+    let kind = b.kind
+    guard b.present else { throw absentFailure(b) }
+    guard b.serving, b.base != nil else { throw notServingFailure(b) }
     // Probe up to 4 models (selected first). Some entries are non-chat models
     // (audio/embedding) that hang or 400 on /v1/messages.
     let cfg = Store.load()

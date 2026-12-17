@@ -25,8 +25,16 @@ let MANAGED_KEYS = [ENV_BASE, ENV_TOKEN, ENV_MODEL, ENV_SMALL, ENV_SONNET,
 
 // MARK: - Model types
 
+/// The case order is the order `list` prints and every kind list of the CLI follows.
 enum BackendKind: String, Codable, CaseIterable {
-    case official, console, hybrid, lmstudio, strata, custom, omlx, unknown
+    case official, console, hybrid, lmstudio, strata, omlx, custom, unknown
+
+    /// Every kind a command can name. `unknown` stands only for a stored value claude-switch cannot read.
+    static let named: [BackendKind] = allCases.filter { $0 != .unknown }
+    /// Kinds reached through a discovered server (`backendFor`): every named kind but `official`.
+    static let discovered: [BackendKind] = named.filter { $0 != .official }
+    /// Kinds that can serve from this Mac (`isLocalKind` with a loopback base): the `local` group's.
+    static let local: [BackendKind] = named.filter { isLocalKind($0, base: "http://127.0.0.1") }
 }
 
 struct ModelInfo {
@@ -513,6 +521,7 @@ let STRINGS: [String: (String, String)] = [
       -y, --yolo           allow file edits & tool execution (--dangerously-skip-permissions)
       --persist            append to session transcript even when invoked inside `!`
       --json               emit structured JSON output
+      --                   every word after it is the prompt, also one that starts with -
     """, """
     사용법: cc-ask [옵션] "<질문>"   (claude-switch ask 단축 명령)
 
@@ -524,23 +533,26 @@ let STRINGS: [String: (String, String)] = [
       -y, --yolo           파일 수정·명령 실행 권한 허용 (--dangerously-skip-permissions)
       --persist            열린 대화창(`!`) 내부에서도 세션 기록에 누적 저장 강제
       --json               JSON 형식으로 결과 출력
+      --                   그 뒤의 모든 낱말이 질문이다(- 로 시작하는 낱말도)
     """),
     "cli.usage": ("""
     claude-switch: Claude Code API switch (menu bar app, CLI mode)
 
       status [--json]                  selected backend, backend of plain `claude`, detection
       list                             supported backends
-      switch <kind> [--model id|auto]  select the backend `run` starts
-                                       (official|console|hybrid|lmstudio|strata|custom|omlx)
+      switch <kind> [--model id|auto] [--no-autostart]
+                                       select the backend `run` starts
+                                       ({kinds})
       run [<kind>] [-- claude args]    start claude on the selected backend, or on <kind>
       ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
-      sessions [--all] [--json]        list Claude Code session IDs for -s
-      install-cli                      install cc-ask & claude-switch into ~/.local/bin
+      sessions [--all] [--limit N] [--json]
+                                       list Claude Code session IDs for -s
+      install-cli [--dir DIR]          install cc-ask & claude-switch into ~/.local/bin
       console set [--key K|--stdin] [--model id]
                                        store Console API key in macOS Keychain
       console show | console clear     print status / remove Console API key
       keychain-key                     (claude apiKeyHelper: print Keychain key)
-      backend-key omlx|strata|custom|lmstudio --for <base URL>
+      backend-key {local kinds} --for <base URL>
                                        (claude apiKeyHelper: print that backend's key, from its own file or the Keychain,
                                         only while that backend's address is <base URL>)
       mcp-server                       (claude stdio MCP server for hybrid mode)
@@ -552,7 +564,8 @@ let STRINGS: [String: (String, String)] = [
       lmstudio token show | clear      say whether one is stored / remove it
       models <kind>                    detected models (n_ctx / max_input_tokens)
       check <kind>                     POST /v1/messages round trip
-      profile <kind> [--model id]      write a session profile + print its command
+      profile <kind> [--model id] [--statusline|--no-statusline]
+                                       write a session profile + print its command
       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
                                        tiers from oMLX settings.json; flags apply to this profile only
       profile omlx --tool codex [--model id]
@@ -569,22 +582,28 @@ let STRINGS: [String: (String, String)] = [
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     per-session context token load
       statusline                       (claude statusLine hook: stdin JSON -> one line)
+
+    A usage error (unknown command or flag, a flag without its value, a kind the command does not
+    take) exits 64 with one line on stderr; with --json (local command: --format json) stdout holds
+    one JSON error document instead. A valued flag also takes --flag=value.
     """, """
     claude-switch: Claude Code API 스위치 (메뉴바 앱 CLI 모드)
 
       status [--json]                  선택한 백엔드, 옵션 없는 `claude` 의 백엔드, 감지 결과
       list                             지원 백엔드
-      switch <kind> [--model id|auto]  `run` 이 시작할 백엔드 선택
-                                       (official|console|hybrid|lmstudio|strata|custom|omlx)
+      switch <kind> [--model id|auto] [--no-autostart]
+                                       `run` 이 시작할 백엔드 선택
+                                       ({kinds})
       run [<kind>] [-- claude 인자]    선택한 백엔드 또는 <kind> 로 claude 시작
       ask [-s <세션ID>] "<질문>"       특정 세션 단발 콘솔 크레딧 질문 (별칭: cc-ask)
-      sessions [--all] [--json]        세션 ID 목록 조회 (-s 지정용)
-      install-cli                      ~/.local/bin 에 cc-ask · claude-switch 설치
+      sessions [--all] [--limit N] [--json]
+                                       세션 ID 목록 조회 (-s 지정용)
+      install-cli [--dir DIR]          ~/.local/bin 에 cc-ask · claude-switch 설치
       console set [--key K|--stdin] [--model id]
                                        콘솔 API 키를 macOS 키체인에 저장
       console show | console clear     콘솔 API 키 상태 출력 / 삭제
       keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
-      backend-key omlx|strata|custom|lmstudio --for <base URL>
+      backend-key {local kinds} --for <base URL>
                                        (claude apiKeyHelper: 그 백엔드의 키를 그 파일이나 키체인에서 출력.
                                         그 백엔드의 주소가 <base URL> 일 때만)
       mcp-server                       (하이브리드 모드용 stdio MCP 서버)
@@ -596,7 +615,8 @@ let STRINGS: [String: (String, String)] = [
       lmstudio token show | clear      저장 여부 출력 / 삭제
       models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
       check <kind>                     POST /v1/messages 왕복 확인
-      profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
+      profile <kind> [--model id] [--statusline|--no-statusline]
+                                       세션 프로파일 생성 + 명령 출력
       profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
                                        티어는 oMLX settings.json 에서 읽음, 플래그는 이 프로파일에만 적용
       profile omlx --tool codex [--model id]
@@ -613,5 +633,9 @@ let STRINGS: [String: (String, String)] = [
                                        (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
       watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하
       statusline                       (claude statusLine 훅: stdin JSON → 한 줄)
+
+    사용법 오류(없는 명령·플래그, 값이 빠진 값 플래그, 그 명령이 받지 않는 kind)는 종료 코드 64 로
+    끝나고 stderr 에 한 줄을 낸다. --json(local command 는 --format json)이면 대신 stdout 에 JSON
+    오류 문서 하나를 낸다. 값 플래그는 --flag=value 로도 받는다.
     """),
 ]

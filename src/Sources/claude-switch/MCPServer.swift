@@ -1,7 +1,7 @@
 import Foundation
 
 let MCP_SERVER_NAME = "console-credit"
-let MANAGED_MCP_ARG = "mcp-server"
+let MANAGED_MCP_ARG = CLICommand.mcpServer.rawValue
 
 private func mcpWrite(_ obj: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.withoutEscapingSlashes]) else { return }

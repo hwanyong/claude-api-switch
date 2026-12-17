@@ -245,14 +245,11 @@ func findClaudeExecutable() -> String? {
 
 // MARK: - CLI commands: `sessions`, `ask`, `install-cli`
 
-func sessionsMain(_ args: [String]) -> Int32 {
-    let all = args.contains("-a") || args.contains("--all")
-    var limit = 15
-    if let i = args.firstIndex(of: "--limit"), i + 1 < args.count, let n = Int(args[i + 1]) {
-        limit = max(1, n)
-    }
+func sessionsMain(_ a: ParsedArgs) throws(SessionFailure) -> Int32 {
+    let all = a.flags.contains("--all")
+    let limit = max(1, try intValue(a, "--limit", fallback: 15, unit: "rows"))
     let rows = listProjectSessions(allProjects: all, includeWorktrees: true, limit: limit)
-    if args.contains("--json") {
+    if a.flags.contains("--json") {
         let iso = ISO8601DateFormatter()
         let arr: [[String: Any]] = rows.map {
             [
@@ -284,87 +281,35 @@ private func printAskUsage(includeRecent: Bool) {
     }
 }
 
-func askMain(_ args: [String]) -> Int32 {
-    var sessionQuery: String? = nil
-    var useContinue = false
-    var forceFork = false
-    var forcePersist = false
-    var listOnly = false
-    var listAll = false
-    var modelOverride: String? = nil
-    var skipPerms = false
-    var outputJson = false
-    var promptParts: [String] = []
-
-    var i = 0
-    var afterDoubleDash = false
-    while i < args.count {
-        let a = args[i]
-        if afterDoubleDash {
-            promptParts.append(a)
-            i += 1
-            continue
-        }
-        switch a {
-        case "--":
-            afterDoubleDash = true
-        case "-h", "--help":
-            printAskUsage(includeRecent: true)
-            return 0
-        case "-l", "--list":
-            listOnly = true
-        case "-a", "--all":
-            listAll = true
-        case "-s", "--session", "-r", "--resume":
-            guard i + 1 < args.count else {
-                FileHandle.standardError.write(Data("error: \(a) requires a session ID or prefix\n".utf8))
-                return 2
-            }
-            sessionQuery = args[i + 1]
-            i += 1
-        case "-c", "--continue":
-            useContinue = true
-        case "-f", "--fork":
-            forceFork = true
-        case "--persist":
-            forcePersist = true
-        case "-m", "--model":
-            guard i + 1 < args.count else {
-                FileHandle.standardError.write(Data("error: \(a) requires a model id\n".utf8))
-                return 2
-            }
-            modelOverride = args[i + 1]
-            i += 1
-        case "-y", "--yolo", "--dangerously-skip-permissions":
-            skipPerms = true
-        case "--json":
-            outputJson = true
-        default:
-            if a.hasPrefix("-s=") || a.hasPrefix("--session=") {
-                sessionQuery = String(a.split(separator: "=", maxSplits: 1)[1])
-            } else if a.hasPrefix("-m=") || a.hasPrefix("--model=") {
-                modelOverride = String(a.split(separator: "=", maxSplits: 1)[1])
-            } else {
-                promptParts.append(a)
-            }
-        }
-        i += 1
+/// `ask`: the flags come from `CLICommand.ask.spec`; the positionals, and every word after `--`,
+/// are the prompt.
+func askMain(_ a: ParsedArgs) throws(SessionFailure) -> Int32 {
+    if a.flags.contains("--help") {
+        printAskUsage(includeRecent: true)
+        return 0
     }
-
-    if listOnly {
-        return sessionsMain(listAll ? ["--all"] : [])
+    if a.flags.contains("--list") {
+        var list = ParsedArgs()
+        if a.flags.contains("--all") { list.flags.insert("--all") }
+        return try sessionsMain(list)
     }
+    let sessionQuery = a.values["--session"]
+    let useContinue = a.flags.contains("--continue")
+    let forceFork = a.flags.contains("--fork")
+    let forcePersist = a.flags.contains("--persist")
+    let modelOverride = a.values["--model"]
+    let skipPerms = a.flags.contains("--yolo")
+    let outputJson = a.flags.contains("--json")
+    let promptParts = a.positional
 
     if sessionQuery != nil && useContinue {
-        FileHandle.standardError.write(Data("error: cannot combine --session (-s) and --continue (-c)\n".utf8))
-        return 2
+        throw SessionFailure(.usage, "--session (-s) and --continue (-c) exclude each other")
     }
 
     let prompt = promptParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     let stdinPiped = (isatty(STDIN_FILENO) == 0)
     if prompt.isEmpty && !stdinPiped {
-        printAskUsage(includeRecent: true)
-        return 2
+        throw SessionFailure(.usage, "a prompt is required, as arguments or on stdin (ask --help)")
     }
 
     let prof = ensureFastConsoleProfile(modelOverride: modelOverride)

@@ -461,17 +461,19 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
 ```
   status [--json]                  선택한 백엔드, 옵션 없는 `claude` 의 백엔드, 감지 결과
   list                             지원 백엔드
-  switch <kind> [--model id|auto]  `run` 이 시작할 백엔드 선택
-                                   (official|console|hybrid|lmstudio|strata|custom|omlx)
+  switch <kind> [--model id|auto] [--no-autostart]
+                                   `run` 이 시작할 백엔드 선택
+                                   (official|console|hybrid|lmstudio|strata|omlx|custom)
   run [<kind>] [-- claude 인자]    선택한 백엔드 또는 <kind> 로 claude 시작
   ask [-s <세션ID>] "<질문>"       특정 세션 단발 콘솔 크레딧 질문 (별칭: cc-ask)
-  sessions [--all] [--json]        세션 ID 목록 조회 (-s 지정용)
-  install-cli                      ~/.local/bin 에 cc-ask · claude-switch 설치
+  sessions [--all] [--limit N] [--json]
+                                   세션 ID 목록 조회 (-s 지정용)
+  install-cli [--dir DIR]          ~/.local/bin 에 cc-ask · claude-switch 설치
   console set [--key K|--stdin] [--model id]
                                    콘솔 API 키를 macOS 키체인에 저장
   console show | console clear     콘솔 API 키 상태 출력 / 삭제
   keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
-  backend-key omlx|strata|custom|lmstudio --for <base URL>
+  backend-key lmstudio|strata|omlx|custom --for <base URL>
                                    (claude apiKeyHelper: 그 백엔드의 키를 그 파일이나 키체인에서 출력.
                                     그 백엔드의 주소가 <base URL> 일 때만)
   mcp-server                       (하이브리드 모드용 stdio MCP 서버)
@@ -483,7 +485,8 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
   lmstudio token show | clear      저장 여부 출력 / 삭제
   models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
   check <kind>                     POST /v1/messages 왕복 확인
-  profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
+  profile <kind> [--model id] [--statusline|--no-statusline]
+                                   세션 프로파일 생성 + 명령 출력
   profile omlx [--tier opus|sonnet|haiku] [--opus id] [--sonnet id] [--haiku id]
                                    티어는 oMLX settings.json 에서 읽음, 플래그는 이 프로파일에만 적용
   profile omlx --tool codex [--model id]
@@ -501,6 +504,16 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
   watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하
   statusline                       (claude statusLine 훅: stdin JSON → 한 줄)
 ```
+
+`src/Sources/claude-switch/CLIArgs.swift` 의 명령 표(`CLICommand`)가 하위 명령마다 값을 받는 플래그,
+값이 없는 플래그, `<kind>` 를 받는지를 적고, 해석기 하나가 그 표를 읽어 모든 하위 명령의 인자를 나눈다. 사용법
+오류(없는 명령 · 하위 명령 · 플래그, 값이 빠진 값 플래그, 그 명령이 받지 않는 kind, 남는 인자)는
+종료 코드 64 로 끝나고 stderr 에 한 줄을 낸다. `--json` 을 받는 명령(`local command` 는
+`--format json`)은 대신 stdout 에 JSON 오류 문서 하나를 낸다(`ok: false`, `error.code: "usage"`).
+값 플래그는 `--flag=value` 로도 받는다. `ask` 에서 `-` 로 시작하는 질문 낱말은 `--` 뒤에 둔다. 이
+목록의 kind 이름은 `BackendKind` 의 case 에서 만든다. `profile` · `models` · `check` 는 백엔드가 없음
+(종료 코드 66)과 응답 없음(69)을 서로 다른 stderr 줄로 내고, `profile` 은 프로필을 쓸 수 없음(73)도
+따로 낸다. 종료 코드는 `local` 명령들의 것과 같다.
 
 멀티 세션 환경에서 특정 세션 ID(전체 UUID 또는 고유 앞자리)를 지정해 콘솔 크레딧(`-p` 단발 호출)으로 질문하려면 `install.sh` 또는 `claude-switch install-cli`가 `~/.local/bin`에 설치하는 `cc-ask` 단축 명령을 쓴다:
 

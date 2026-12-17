@@ -1,10 +1,10 @@
 import Foundation
 
 /// Arguments of the key helpers a session profile names in `apiKeyHelper`.
-let MANAGED_KEY_HELPER_ARG = "keychain-key"
+let MANAGED_KEY_HELPER_ARG = CLICommand.keychainKey.rawValue
 /// `backend-key <kind> --for <base URL>`: the key of a backend, read from that backend's own
 /// files, printed only for the base URL the backend is configured with now (`backendKey`).
-let BACKEND_KEY_HELPER_ARG = "backend-key"
+let BACKEND_KEY_HELPER_ARG = CLICommand.backendKey.rawValue
 let BACKEND_KEY_FOR_ARG = "--for"
 
 /// True for an apiKeyHelper that claude-switch wrote (`apiKeyHelperLine`): a quoted

@@ -165,6 +165,7 @@ folder, and prints no key value.
 | `tests/mock_cred_origin.py` | `python3 -I tests/mock_cred_origin.py <port> <name> <keys file> <log file>` | an Anthropic-compatible mock (also the oMLX GETs) that logs, per request, the name of the key in `x-api-key` and in `Authorization`, `empty`, `none`, or the length of an unknown value; never a value. `POST /v1/messages` answers 401 without a key from the keys file |
 | `tests/probe_keychain_tokens.sh` | `zsh tests/probe_keychain_tokens.sh <binary> <label> <empty folder>` | section O: an earlier `config.json` with both tokens, what is left in it and in the Keychain file after one command; files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set`, `lmstudio token set`, `profile` and `switch`; the key name each mock received from a real `claude -p`; a failing Keychain write; `lmstudio token show` and `clear`, and its usage errors |
 | `tests/probe_key_binding.sh` | `zsh tests/probe_key_binding.sh <binary> <label> <empty folder>` | section M: two `mock_cred_origin.py` on 127.0.0.1, a real `claude -p` per session, and which key name reached which mock |
+| `tests/probe_cli_args.sh` | `zsh tests/probe_cli_args.sh <before binary> <after binary> <empty folder>` | section P: every subcommand with a normal call and its usage errors (unknown flag, valued flag without its value, unknown kind) on both binaries: exit code, first stdout and stderr line, whether stdout parses as JSON; then the stdout diff of every call with the folder, the port and JSON key order normalized |
 | `tests/mock_omlx.py` | `python3 -I tests/mock_omlx.py <port> <key file>` | serves `GET /health`, `/v1/models/status`, `/api/status` from `tests/mock_omlx_*.json` and answers 400 to the two route probes |
 
 To point claude-switch at the mock, write a `settings.json` into a temporary folder and pass that
@@ -357,6 +358,37 @@ probes write the stand-in Keychain file as a JSON object now.
 The menu items Set LM Studio token… and Remove LM Studio token (added after the run above) were
 built but not opened: the menu bar is not started on the Mac Studio. `probe_keychain_tokens.sh`
 exited 0 with that build.
+
+## P. 2026-12-16, one argument parser for every subcommand (card k47)
+
+Run on the Mac Studio with Claude Code 2.1.350: `zsh tests/probe_cli_args.sh` with a build of
+fb7161c and a build of card k47, 83 calls on each, one `tests/mock_strata_models.py` as Strata, the
+Console base on a port nothing listens on. `tests/probe_strata_serving.sh` gave the three failure
+conditions of `profile strata`.
+
+| Check | fb7161c | card k47 |
+| --- | --- | --- |
+| unknown flag, on `list`, `switch`, `models`, `check`, `profile`, `install-cli`, `console set`, `sessions`, `watch`, `status`, `mcp-server` | ignored: the command ran, exit 0 or its own code | exit 64, stdout empty, one line on stderr |
+| valued flag without its value (`switch --model`, `profile --model`, `install-cli --dir`, `console set --model`, `sessions --limit`, `watch --minutes`) | the flag ignored, the command ran | exit 64, `<flag> needs a value` on stderr |
+| unknown kind on `switch`, `models`, `check`, `profile`, `backend-key`; `console nosuch`; an unknown command | exit 2, usage on stdout (`backend-key`: on stderr) | exit 64, `unknown kind: …` or `unknown subcommand: …` on stderr with the candidates |
+| `switch unknown`, `models official`, `backend-key official` | exit 1 (`unsupported target`, `not serving`, `no key source`) | exit 64, a kind the command does not take |
+| `profile strata --tool --model` | exit 2, `bad --tool: --model` on stdout | exit 64, on stderr |
+| `--json` with a usage error, on `status`, `sessions`, `watch`, `ask` | `status`, `sessions`, `watch`: the normal JSON, exit 0; `ask`: a line on stderr | one JSON error document on stdout, exit 64 |
+| stdout of the 28 calls with `--json` or `--format json` | - | every one parses with `python3 -m json.tool` |
+| stdout of the normal calls, the two builds compared | - | the same for every command but `help` (its text lists the new flags) |
+| `profile strata`: no instance file / nothing listening / `profiles/claude` is a file | exit 1, `cannot write profile (backend not serving?)` on stdout, all three | exit 66 `not installed or not declared` / 69 `not serving at …` / 73 `cannot write …/strata.json`, on stderr |
+| `help` | exit 2 | exit 0 |
+
+Broken on purpose: a build whose parser takes any `BackendKind` value, and whose `profile` prints
+the old message for every failure. `switch unknown` went back to exit 1 `unsupported target: unknown`,
+`models official` to an `absent` failure, and the three `profile strata` conditions to the one old
+message with exit 1.
+
+With the k47 build, `probe_keychain_tokens.sh`, `probe_global_files_untouched.sh`,
+`probe_file_modes.sh`, `probe_profile_dir.sh`, `probe_key_binding.sh`, `probe_backend_key.sh` and
+`test_console_e2e.py` exited 0. In `probe_backend_key.sh` the rows for `official`, `console` and
+`hybrid` exit 64 instead of 1. `probe_strata_serving.sh` counts a failed parallel `profile` by its
+exit code now.
 
 ## H. 2026-11-18, the images in `docs/assets/`
 
