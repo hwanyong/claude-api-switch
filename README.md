@@ -616,6 +616,9 @@ macOS VM against fake `lms` and echo fixtures, and the GUI driven by menu clicks
 a fixture folder and fails when a global file changes.
 `tests/echo_server.py` is the Anthropic-compatible fixture the suite uses; it is also
 the quickest way to try a switch without a real model.
+The command outputs printed in this file, `README.ko.md` and `docs/04_omlx_codex_local_cli.md` are generated:
+`zsh tests/gen_doc_outputs.sh <binary> check` runs the binary again and exits 1 with a `diff` when a document differs
+(TESTING.md, section Q).
 
 ## Documentation
 

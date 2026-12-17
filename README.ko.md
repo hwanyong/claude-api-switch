@@ -597,6 +597,8 @@ cc-ask -s 17c91624 -f "읽기 전용 질문"       # 원본 세션 기록을 수
 실행하고 전역 파일이 바뀌면 실패한다. `tests/echo_server.py` 는
 `TESTING.md`의 절차가 쓰는 Anthropic 호환 픽스처로, 실제 모델 없이 전환만 미리 시험해 볼
 가장 빠른 방법이다.
+이 파일과 `README.md`, `docs/04_omlx_codex_local_cli.md` 에 적힌 명령 출력은 생성한 것이다.
+`zsh tests/gen_doc_outputs.sh <실행 파일> check` 가 실행 파일을 다시 돌려, 문서가 다르면 `diff` 와 함께 종료 코드 1 로 끝난다(TESTING.md 절 Q).
 
 ## 문서
 
