@@ -50,7 +50,11 @@ try: d=json.load(sys.stdin)
 except Exception: print("<no answer>"); sys.exit()
 print(" ".join(m["id"] for m in d["models"] if m["loaded"] and m.get("engine_type")!="markitdown") or "-")'
 }
-lms_loaded() { $LMS ps --json 2>/dev/null | python3 -I -c 'import json,sys
+# `lms ps` starts LM Studio's local service (Bionic --run-as-service) when it is not running (card k58: the app
+# was off, `lms ps --json` started it, 10:20:52Z). So it is asked only while the app's main process exists.
+lms_running() { pgrep -qf '/(Bionic|LM Studio)\.app/Contents/MacOS/'; }
+lms_loaded() { lms_running || { print -r -- stopped; return; }
+  $LMS ps --json 2>/dev/null | python3 -I -c 'import json,sys
 try: d=json.load(sys.stdin)
 except Exception: print("<no answer>"); sys.exit()
 print(" ".join(m.get("identifier") or m.get("modelKey","?") for m in d) or "-")'; }
