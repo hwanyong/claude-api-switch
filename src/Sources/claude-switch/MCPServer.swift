@@ -43,7 +43,8 @@ private func mcpToolDefinitions() -> [[String: Any]] {
                         "description": "Maximum output tokens (default 8192, max 32768)."
                     ]
                 ],
-                "required": ["prompt"]
+                "required": ["prompt"],
+                "additionalProperties": false
             ]
         ],
         [
@@ -51,10 +52,21 @@ private func mcpToolDefinitions() -> [[String: Any]] {
             "description": "List available Anthropic Console API models and the active default model for console_analyze.",
             "inputSchema": [
                 "type": "object",
-                "properties": [String: Any]()
+                "properties": [String: Any](),
+                "additionalProperties": false
             ]
         ]
     ]
+}
+
+/// The argument keys of `args` that the tool `name` does not declare in its `inputSchema.properties`,
+/// sorted, with the declared keys sorted; nil when the tool is unknown or every key is declared.
+private func undeclaredArguments(tool name: String, args: [String: Any]) -> (undeclared: [String], declared: [String])? {
+    guard let tool = mcpToolDefinitions().first(where: { ($0["name"] as? String) == name }),
+          let properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any] else { return nil }
+    let undeclared = args.keys.filter { properties[$0] == nil }.sorted()
+    guard !undeclared.isEmpty else { return nil }
+    return (undeclared, properties.keys.sorted())
 }
 
 private func pickHybridModel(explicit: String?, cfg: StoreConfig, backend: Backend) -> String {
@@ -173,10 +185,10 @@ func mcpServerMain() -> Int32 {
             let params = (req["params"] as? [String: Any]) ?? [:]
             let name = (params["name"] as? String) ?? ""
             let args = (params["arguments"] as? [String: Any]) ?? [:]
-            // The server reads no files. A caller that still passes `files` gets an error instead of
-            // a call that silently drops them, so it cannot believe the files were analyzed.
-            if name == "console_analyze", args.keys.contains("files") {
-                mcpError(id: reqId, code: -32602, message: "console_analyze takes no 'files' argument and reads no files; put the text to analyze in 'prompt'")
+            // An argument the tool does not declare would be dropped without a word, and the caller
+            // would believe it took effect (`files` was removed; a typo such as `promt` is the same).
+            if let bad = undeclaredArguments(tool: name, args: args) {
+                mcpError(id: reqId, code: -32602, message: "\(name) does not declare argument \(bad.undeclared.joined(separator: ", ")); declared: \(bad.declared.isEmpty ? "none" : bad.declared.joined(separator: ", "))")
                 continue
             }
             let res: (text: String, isError: Bool)

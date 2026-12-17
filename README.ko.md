@@ -82,8 +82,9 @@ env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEF
 
 ## 하이브리드 모드: `console_analyze` 가 보내는 것
 
-`console_analyze` 는 파일을 읽지 않는다. `files` 인자가 없고, 그 인자를 준 호출은 JSON-RPC 오류
-`-32602` 로 거절되며 아무것도 보내지 않는다. 서버는 받은 `prompt` 텍스트만 Console API 로 보내므로,
+`console_analyze` 는 파일을 읽지 않는다. `files` 인자가 없다. 도구가 선언하지 않은 인자(`files`,
+또는 철자가 틀린 `prompt`)를 준 `tools/call` 은 JSON-RPC 오류 `-32602` 로 거절되며 아무것도 보내지
+않는다. 서버는 받은 `prompt` 텍스트만 Console API 로 보내므로,
 보낼 수 있는 내용은 Claude 가 Read 도구로 읽을 수 있는 것과 같고 그 범위는 Claude Code 의 권한
 규칙이 정한다. 밖으로 나가면 안 되는 파일은 `settings.json` 의 `permissions.deny` 에
 `Read(<패턴>)` 으로 적는다.

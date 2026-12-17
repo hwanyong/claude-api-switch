@@ -208,18 +208,27 @@ def main():
                 "name": "console_analyze",
                 "arguments": {"prompt": "Review sample", "files": [sample_file]}
             }}),
+            json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {
+                "name": "console_analyze", "arguments": {"promt": "typo"}
+            }}),
+            json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+                "name": "console_models", "arguments": {"anything": 1}
+            }}),
         ]) + "\n"
         # console_analyze sends the text it is given and reads no file: `files` is refused.
         mcp_out = run(["mcp-server"], stdin_text=rpc_lines, cwd=tmp)
         mcp_msgs = [json.loads(line) for line in mcp_out.strip().split("\n") if line.strip()]
-        assert len(mcp_msgs) == 5, mcp_msgs
+        assert len(mcp_msgs) == 7, mcp_msgs
         assert mcp_msgs[1]["result"]["tools"][0]["name"] == "console_analyze"
         assert "files" not in mcp_msgs[1]["result"]["tools"][0]["inputSchema"]["properties"], mcp_msgs[1]
         assert not mcp_msgs[2]["result"]["isError"], mcp_msgs[2]
         assert "console-credit · model=claude-fable-5-2" in mcp_msgs[2]["result"]["content"][0]["text"]
         assert "claude-fable-5-2" in mcp_msgs[3]["result"]["content"][0]["text"]
-        assert mcp_msgs[4]["error"]["code"] == -32602, mcp_msgs[4]
-        # Only the text call reached the Console API; the call with `files` sent nothing.
+        for refused in mcp_msgs[4:]:
+            assert refused["error"]["code"] == -32602, refused
+        assert "files" in mcp_msgs[4]["error"]["message"] and "prompt" in mcp_msgs[4]["error"]["message"], mcp_msgs[4]
+        assert all(t["inputSchema"]["additionalProperties"] is False for t in mcp_msgs[1]["result"]["tools"]), mcp_msgs[1]
+        # Only the text call reached the Console API; the three calls with undeclared arguments sent nothing.
         sent = StrictAnthropicMock.posts[base_posts:]
         assert len(sent) == 1 and "let answer = 42" in sent[0]["messages"][0]["content"], sent
 

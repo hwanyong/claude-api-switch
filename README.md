@@ -88,8 +88,9 @@ keeps the environment it started with; the menu says so in its header.
 
 ## Hybrid mode: what `console_analyze` sends
 
-`console_analyze` reads no file. It has no `files` argument, and a call that passes one fails with
-JSON-RPC error `-32602` and sends nothing. The server sends the `prompt` text it is given to the
+`console_analyze` reads no file. It has no `files` argument. A `tools/call` that passes an argument
+the tool does not declare (`files`, or a misspelled `prompt`) fails with JSON-RPC error `-32602` and
+sends nothing. The server sends the `prompt` text it is given to the
 Console API, so what can be sent is what Claude can read with its Read tool, and Claude Code's
 permission rules decide that: add `Read(<pattern>)` entries to `permissions.deny` in your
 `settings.json` for the files that must not leave the machine.

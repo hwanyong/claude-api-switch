@@ -46,9 +46,11 @@ empty body to `POST /v1/messages` and `POST /v1/responses` to see whether the ro
 ## `console_analyze` input
 
 In `hybrid` mode the MCP server sends the `prompt` (and the optional `system`) text it receives to
-the Console API. It opens no file: the `files` argument was removed, and a `tools/call` that passes
-`files` returns JSON-RPC error `-32602` before the Console key is read or any request is made
-(`mcpServerMain` in `MCPServer.swift`).
+the Console API. It opens no file: the `files` argument was removed. A `tools/call` that passes an
+argument the tool does not declare in its `inputSchema.properties` (`files`, or a misspelled
+`prompt`) returns JSON-RPC error `-32602` before the Console key is read or any request is made
+(`undeclaredArguments` and `mcpServerMain` in `MCPServer.swift`). Every tool schema also carries
+`"additionalProperties": false`.
 
 | Question | Answer |
 | --- | --- |
