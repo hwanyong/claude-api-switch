@@ -21,6 +21,14 @@ APP="$OUT/ClaudeAPISwitch.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$SCRATCH/release/claude-switch" "$APP/Contents/MacOS/claude-switch"
+# The app icon is drawn from dist/icon/draw_icon.swift on every build; the PNGs and the
+# .icns are build products, not committed. Under set -e a failing swift or iconutil ends
+# the build here with a nonzero exit, before the Info.plist, the signature and the zip.
+mkdir -p "$APP/Contents/Resources"
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+swift "$DIST/icon/draw_icon.swift" "$ICONSET"
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "${ICONSET:h}"
 xattr -cs "$APP" 2>/dev/null || true   # codesign refuses bundles with Finder detritus
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -28,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>claude-switch</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>com.uhd.claudeapiswitch</string>
   <key>CFBundleName</key><string>ClaudeAPISwitch</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
