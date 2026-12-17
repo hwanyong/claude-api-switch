@@ -20,7 +20,7 @@ window and then enforces that guess.
 ![The menu opened twice. Before the click: `Current: Official Claude API`, check mark on
 `Official Claude API`. After the click: `Current: custom · http://127.0.0.1:19430`, check
 mark on `Custom endpoint`, result line `Switched → 127.0.0.1 · echo-model` and the warning
-`engine residency not measured: no conversation-cache lines in the engine log`](docs/assets/demo.gif)
+`engine residency not measured: no conversation-cache lines in the engine log` (earlier version: the wording changed in card k52)](docs/assets/demo.gif)
 
 These images were recorded with an earlier version, which wrote the endpoint into the `env` block
 of `~/.claude/settings.json`. Today the same click stores the selection and writes a session
@@ -60,13 +60,18 @@ quarantine flag. Building from source skips all of it.
 
 ## What changes when you switch
 
+<!-- generated:en.switch-custom -->
 ```
 $ claude-switch switch custom
 Selected → 127.0.0.1 · echo-model
 Start a session on it: claude-switch run
 `claude` without options still uses your own global settings, and a running session keeps its backend. To have `claude` use the selection, add to ~/.zshrc: alias claude='claude-switch run --'
-$ claude-switch run                        # claude on the selected backend
-$ claude-switch run omlx -- -p "say OK"    # claude on another one, this time only
+```
+<!-- /generated -->
+
+```sh
+claude-switch run                        # claude on the selected backend
+claude-switch run omlx -- -p "say OK"    # claude on another one, this time only
 ```
 
 A switch, from the menu or the CLI, checks that the backend answers, writes its session profile and
@@ -139,6 +144,7 @@ and so does `claude-switch run` with `official` selected, because that is `claud
 `switch official` warns in that case. `status` and the menu list the items by name, without values, and
 do not change them:
 
+<!-- generated:en.leftovers -->
 ```
 Left in the global files by an older claude-switch; `claude` without options still uses them
   - settings.json env.ANTHROPIC_BASE_URL
@@ -151,6 +157,7 @@ Left in the global files by an older claude-switch; `claude` without options sti
     env items can be values you wrote yourself: keep those
     or, with the older claude-switch still installed: claude-switch switch official
 ```
+<!-- /generated -->
 
 Before you update, `claude-switch switch official` in the old version removes all of them and puts
 your own `apiKeyHelper` back.
@@ -179,7 +186,7 @@ The rules and their limits are in [SECURITY.md](SECURITY.md#console_analyze-inpu
 
 ## The context policy
 
-`claude-switch policy strata` on a real Mac Studio with a Strata engine loaded:
+`claude-switch policy strata` on a real Mac Studio with a Strata engine loaded. The output of a real run: it needs an engine log that `tests/gen_doc_outputs.sh` does not have, so it is typed here from that run (TESTING.md, "Documentation outputs").
 
 ```
 strata: window 56k / model 524k · resident 206k/4 slots · 17kB/tok · 194 tok/s cold · ×2  [cold re-read 300s @ 194 tok/s, resident 206k / 2, model window]
@@ -230,6 +237,8 @@ An unknown `<kind>`, an unknown flag or a bad value also exits 64. With `--json`
 document `{"schema_version": 1, "command": "policy", "ok": false, "error": {...}}` (same `error` keys as
 `local`); without it, one line goes to stderr.
 
+The shape below is `policy lmstudio --json` for an LM Studio server whose answers carry no window. It is not generated: an LM Studio on the machine that runs `tests/gen_doc_outputs.sh` answers with its own models and windows (TESTING.md, "Documentation outputs").
+
 ```json
 {
   "backends" : [
@@ -245,11 +254,11 @@ document `{"schema_version": 1, "command": "policy", "ok": false, "error": {...}
       "warnings" : [
         {
           "level" : "caution",
-          "text" : "model window unknown: /v1/models reports no n_ctx, so the real window cannot be stated"
+          "text" : "model window unknown: the backend reports no context length (n_ctx, loaded_context_length or max_context_length), so the real window cannot be stated"
         },
         {
           "level" : "info",
-          "text" : "engine residency not measured: no conversation-cache lines in the engine log"
+          "text" : "engine residency is not measured for this backend: claude-switch reads no engine residency here, so only the model window bounds the context"
         }
       ]
     }
@@ -264,7 +273,7 @@ It refuses rather than invents:
 | Situation | Behaviour |
 | --- | --- |
 | `GET /v1/models` reports no `n_ctx` | warns `model window unknown`, states no window |
-| No conversation-cache lines in the engine log | warns `engine residency not measured`, bounds the window by the model window only |
+| No engine residency reading (Strata: no conversation-cache lines in the engine log; oMLX: no `/health` memory ceiling or no `KV override` line; LM Studio and custom: never read) | warns `engine residency not measured` (LM Studio and custom: `engine residency is not measured for this backend`), bounds the window by the model window only |
 | `autoCompactEnabled: false` in your `settings.json` | publishes no window at all: nothing bounds the session, and a published number would be a lie |
 | Your own `autoCompactWindow` is already tighter | leaves it alone and says so in the reason |
 | The endpoint is on another host | no KV budget: a remote engine's RAM limit is not readable from here |
@@ -287,9 +296,11 @@ Claude Code's own numbers and always exits 0, so a status line cannot break a se
 Your existing `statusLine` command is chained, not replaced: its output is kept and
 the token figure is appended.
 
+<!-- generated:en.statusline -->
 ```
-echo-model 52k/66k (79%)
+echo-model 53k/200k (26%)
 ```
+<!-- /generated -->
 
 Over the resident budget the line becomes `⛔ resident 141% of budget: /compact now`,
 at 80 percent `⚠ resident 84% of 103k`.
@@ -297,6 +308,7 @@ at 80 percent `⚠ resident 84% of 103k`.
 `claude-switch watch` reports the same figure for every session it can see, from two
 sources: the records the status line writes, and a tail scan of
 `~/.claude/projects/*/*.jsonl` for sessions that were not started from a profile.
+The output below is a real run on a Mac Studio with a loaded Strata engine; it needs that engine's log and is not generated (TESTING.md, "Documentation outputs").
 
 ```
 engine: cap 3584 MiB, slots 4, 17 kB/token, cold 193 tok/s
@@ -306,13 +318,15 @@ resident budget: 206k tokens (parked 1 conversations, evictions 75)
 
 ## Session profile
 
+<!-- generated:en.profile-custom -->
 ```
 $ claude-switch profile custom
 /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 claude --settings "/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json"
-  window 56k / model 66k · ×2  (model window)
-  ⚠ engine residency not measured: no conversation-cache lines in the engine log
+  window 192k / model 200k · ×2  (model window)
+  ⚠ engine residency is not measured for this backend: claude-switch reads no engine residency here, so only the model window bounds the context
 ```
+<!-- /generated -->
 
 The file is a complete Claude Code settings file (`env`, `apiKeyHelper`, `autoCompactWindow`,
 `statusLine`, plus a `_ccswitch` block that records which numbers were used and when). Claude
@@ -327,9 +341,11 @@ older claude-switch, whose helper has no `--for`, also needs that. It is written
 `~/Library/Application Support/ClaudeAPISwitch/profiles/claude/` (`CLAUDE_SWITCH_APPSUPPORT_DIR`
 moves it); `~/.claude/profiles/` is left to you and is never read or written:
 
+<!-- generated:en.profile-custom-mode -->
 ```
 -rw-------  /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 ```
+<!-- /generated -->
 
 Each kind has its own file, so selecting another backend does not change a profile already written,
 and two terminals can run two backends at the same time.
@@ -413,16 +429,21 @@ failure; its `schema_version` is 1. No output holds a key. `<kind>` is `omlx`, `
 Anything that answers `POST /v1/messages` with the Anthropic shape: llama.cpp servers,
 LM Link on another machine, LiteLLM, a corporate gateway, a test fixture.
 
+<!-- generated:en.custom -->
 ```
 $ claude-switch custom set --base http://127.0.0.1:19423 --token demokey1234567890 --model echo-model
 declared: 127.0.0.1 http://127.0.0.1:19423
-serving: 1 models
-  echo-model n_ctx=65536
+serving: 4 models
+  mock-model n_ctx=200000
+  Qwen4-35B-A3B-oQ4e-mtp n_ctx=200000
+  Qwen4-35B-A3B-oQ8e-mtp n_ctx=200000
+  MarkItDown n_ctx=200000
 $ claude-switch custom show
 base: http://127.0.0.1:19423
 token: keychain demo…7890
 model: echo-model
 ```
+<!-- /generated -->
 
 A trailing `/v1` is stripped, because Claude Code appends `/v1/messages` itself. The
 key is stored in the app's own config and printed masked everywhere. The menu has the
@@ -432,7 +453,7 @@ the model window. Nothing tries to start a server this app does not know how to 
 
 ![After the click, earlier version. Header: `Current: custom · http://127.0.0.1:19430`, `Applies to NEW
 claude sessions`, result line `✓ Switched → 127.0.0.1 · echo-model ⚠ engine residency not
-measured: no conversation-cache lines in the engine log`. The check mark sits on
+measured: no conversation-cache lines in the engine log` (earlier version wording). The check mark sits on
 `Custom endpoint`, and `Official Claude API`, `LM Studio (Bionic) (stopped)` and `Strata`
 stay unchecked](docs/assets/switched.png)
 
@@ -476,6 +497,7 @@ action runs it shows `hourglass`.
 
 `claude-switch help` prints this (the Korean UI language prints it in Korean):
 
+<!-- generated:en.help -->
 ```
   status [--json]                  selected backend, backend of plain `claude`, detection
   list                             supported backends
@@ -521,7 +543,13 @@ action runs it shows `hourglass`.
                                    (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
   watch [--minutes N] [--json]     per-session context token load
   statusline                       (claude statusLine hook: stdin JSON -> one line)
+
+A usage error (unknown command or flag, a flag without its value, a kind the command does not
+take) exits 64 with one line on stderr; with --json (local command: --format json) stdout holds
+one JSON error document instead. A valued flag also takes --flag=value; a value that is one of
+the command's flag names goes only after =.
 ```
+<!-- /generated -->
 
 The command table in `src/Sources/claude-switch/CLIArgs.swift` (`CLICommand`) declares, for each
 subcommand, the flags that take a value, the flags that take none, and whether it takes a `<kind>`;

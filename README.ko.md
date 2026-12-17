@@ -17,7 +17,7 @@ Claude Code는 두 측정을 하지 않는다. 알지 못하는 모델 id에는 
 ![두 번 연 메뉴. 클릭 전에는 `Current: Official Claude API`이고 체크 표시가 `Official Claude API`에 있다.
 클릭 후에는 `Current: custom · http://127.0.0.1:19430`이고 체크 표시가 `Custom endpoint`로 옮기며,
 결과 줄에 `Switched → 127.0.0.1 · echo-model` 와 경고
-`engine residency not measured: no conversation-cache lines in the engine log` 가 뜬다](docs/assets/demo.gif)
+`engine residency not measured: no conversation-cache lines in the engine log` 가 뜬다(이전 판 문구: 카드 k52 가 문구를 바꿨다)](docs/assets/demo.gif)
 
 위 화면들은 엔드포인트를 `~/.claude/settings.json` 의 `env` 블록에 쓰던 이전 판으로 찍었다. 지금은 같은 클릭이
 선택을 저장하고 세션 프로필을 쓰며, 머리줄은 `선택: …` 이고, `claude-switch run` 이 그 백엔드로 세션을 시작한다.
@@ -54,13 +54,18 @@ Developer ID 서명과 공증이 없으므로, 다운로드본은 `install.sh` �
 
 ## 전환하면 무엇이 바뀌나
 
+<!-- generated:ko.switch-custom -->
 ```
 $ claude-switch switch custom
 선택 완료 → 127.0.0.1 · echo-model
 이 백엔드로 세션 시작: claude-switch run
 옵션 없이 실행한 `claude` 는 계속 사용자의 전역 설정을 쓰고, 실행 중인 세션의 백엔드는 바뀌지 않습니다. `claude` 가 선택한 백엔드를 쓰게 하려면 ~/.zshrc 에 추가하세요: alias claude='claude-switch run --'
-$ claude-switch run                        # 선택한 백엔드로 claude 시작
-$ claude-switch run omlx -- -p "say OK"    # 이번 한 번만 다른 백엔드로 시작
+```
+<!-- /generated -->
+
+```sh
+claude-switch run                        # 선택한 백엔드로 claude 시작
+claude-switch run omlx -- -p "say OK"    # 이번 한 번만 다른 백엔드로 시작
 ```
 
 메뉴나 CLI 로 전환하면 앱은 백엔드가 응답하는지 확인하고, 그 백엔드의 세션 프로필을 쓰고, 고른 종류를 앱의
@@ -130,6 +135,7 @@ claude mcp add-json console-credit -s user \
 `claude` 이므로 같다. 이때 `switch official` 이 경고를 출력한다. `status` 와 메뉴는 남은 항목의 이름만 표시하고 값은
 표시하지 않으며, 항목을 고치지 않는다:
 
+<!-- generated:ko.leftovers -->
 ```
 이전 판 claude-switch 가 전역 파일에 남긴 항목. 옵션 없이 실행한 `claude` 는 계속 이 값을 씁니다
   - settings.json env.ANTHROPIC_BASE_URL
@@ -142,6 +148,7 @@ claude mcp add-json console-credit -s user \
     env 항목은 사용자가 직접 적은 값일 수 있습니다. 그런 값은 남기세요
     또는 이전 판이 아직 설치되어 있으면 이전 판에서: claude-switch switch official
 ```
+<!-- /generated -->
 
 새 판으로 바꾸기 전이라면 이전 판에서 `claude-switch switch official` 을 실행한다. 이전 판이 이 항목들을 모두 지우고
 사용자의 원래 `apiKeyHelper` 를 되돌린다.
@@ -169,7 +176,7 @@ rm -r "$HOME/Library/Application Support/ClaudeAPISwitch/backups"
 
 ## 컨텍스트 정책
 
-모델을 실은 Mac Studio에서 `claude-switch policy strata` 를 돌린 출력:
+모델을 실은 Mac Studio에서 `claude-switch policy strata` 를 돌린 출력이다. 엔진 로그가 있어야 나오는 출력이라 `tests/gen_doc_outputs.sh` 가 생성하지 않고 그 실행에서 옮겨 적었다(TESTING.md 「Documentation outputs」):
 
 ```
 strata: window 56k / model 524k · resident 206k/4 slots · 17kB/tok · 194 tok/s cold · ×2  [cold re-read 300s @ 194 tok/s, resident 206k / 2, model window]
@@ -218,6 +225,8 @@ claude-switch policy --json                                         # 기계 판
 `{"schema_version": 1, "command": "policy", "ok": false, "error": {...}}` 문서 하나가 나오고(`error` 키는
 `local` 과 같다), 아니면 stderr 에 한 줄이 나온다.
 
+아래 형태는 창 길이를 알리지 않는 LM Studio 서버에 대한 `policy lmstudio --json` 이다. 생성하지 않는다: `tests/gen_doc_outputs.sh` 를 돌리는 기계의 LM Studio 는 자기 모델과 창으로 답한다(TESTING.md 「Documentation outputs」).
+
 ```json
 {
   "backends" : [
@@ -233,11 +242,11 @@ claude-switch policy --json                                         # 기계 판
       "warnings" : [
         {
           "level" : "caution",
-          "text" : "모델 컨텍스트 창 미확인: /v1/models에 n_ctx가 없어 실제 창을 지정할 수 없음"
+          "text" : "모델 컨텍스트 창 미확인: 백엔드가 컨텍스트 길이(n_ctx · loaded_context_length · max_context_length)를 알리지 않아 실제 창을 지정할 수 없음"
         },
         {
           "level" : "info",
-          "text" : "엔진 상주량 미측정: 엔진 로그에 conversation cache 기록이 없음"
+          "text" : "이 백엔드의 엔진 상주량은 측정하지 않음: claude-switch 가 여기서는 엔진 상주량을 읽지 않으므로 모델 창만 컨텍스트를 제한함"
         }
       ]
     }
@@ -252,7 +261,7 @@ claude-switch policy --json                                         # 기계 판
 | 상황 | 동작 |
 | --- | --- |
 | `GET /v1/models` 가 `n_ctx` 를 보고하지 않음 | `model window unknown` 경고, 창을 지정하지 않음 |
-| 엔진 로그에 conversation cache 줄이 없음 | `engine residency not measured` 경고, 모델 창 경계만 적용 |
+| 엔진 상주량을 읽지 못함(Strata: 엔진 로그에 conversation cache 줄이 없음, oMLX: `/health` 메모리 상한이나 `KV override` 줄이 없음, LM Studio · custom: 읽지 않음) | `engine residency not measured` 경고(LM Studio · custom 은 `engine residency is not measured for this backend`), 모델 창 경계만 적용 |
 | 사용자 `settings.json` 에 `autoCompactEnabled: false` | 창을 쓰지 않음: 세션을 막는 장치가 없는데 창 값을 쓰면 거짓이 된다 |
 | 사용자의 `autoCompactWindow` 가 이미 더 좁음 | 그대로 두고 근거 줄에 그 사실을 적음 |
 | 엔드포인트가 다른 기계에 있음 | 상주 예산 없음: 원격 엔진의 RAM 한도를 여기서 읽을 방법이 없다 |
@@ -273,9 +282,11 @@ Claude Code가 세션 JSON을 stdin으로 보내고, 앱은 그 실측 값으로
 종료 코드는 항상 0 이어서 status line이 세션을 멈추지 않는다. 이미 있던 사용자의
 `statusLine` 명령은 대체하지 않고 앞에 이어 붙인다.
 
+<!-- generated:ko.statusline -->
 ```
-echo-model 52k/66k (79%)
+echo-model 53k/200k (26%)
 ```
+<!-- /generated -->
 
 상주 예산을 넘으면 `⛔ resident 141% of budget: /compact now`, 80퍼센트에서
 `⚠ resident 84% of 103k` 가 된다.
@@ -283,6 +294,7 @@ echo-model 52k/66k (79%)
 `claude-switch watch` 는 보이는 세션 전부의 같은 수치를 낸다. 출처는 두 갈래다:
 status line이 남기는 기록, 그리고 프로파일로 시작하지 않은 세션을 찾기 위한
 `~/.claude/projects/*/*.jsonl` 뒷부분 스캔.
+아래 출력은 Strata 엔진을 실은 Mac Studio 에서 돌린 것이다. 그 엔진의 로그가 있어야 나오므로 생성하지 않는다(TESTING.md 「Documentation outputs」).
 
 ```
 engine: cap 3584 MiB, slots 4, 17 kB/token, cold 193 tok/s
@@ -292,13 +304,15 @@ resident budget: 206k tokens (parked 1 conversations, evictions 75)
 
 ## 세션 프로필
 
+<!-- generated:ko.profile-custom -->
 ```
 $ claude-switch profile custom
 /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 claude --settings "/Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json"
-  window 56k / model 66k · ×2  (model window)
-  ⚠ engine residency not measured: no conversation-cache lines in the engine log
+  window 192k / model 200k · ×2  (model window)
+  ⚠ 이 백엔드의 엔진 상주량은 측정하지 않음: claude-switch 가 여기서는 엔진 상주량을 읽지 않으므로 모델 창만 컨텍스트를 제한함
 ```
+<!-- /generated -->
 
 파일은 완전한 Claude Code settings 파일이다(`env`, `apiKeyHelper`, `autoCompactWindow`,
 `statusLine`, 그리고 어떤 값을 썼는지 남기는 `_ccswitch` 블록). Claude Code 는 이 파일을 전역
@@ -312,9 +326,11 @@ oMLX, 그리고 키가 있는 Strata · 커스텀 엔드포인트 · LM Studio �
 `~/Library/Application Support/ClaudeAPISwitch/profiles/claude/` 다(`CLAUDE_SWITCH_APPSUPPORT_DIR` 로
 바꿀 수 있다). `~/.claude/profiles/` 는 사용자의 폴더이고 claude-switch 는 그 안을 읽지도 쓰지도 않는다:
 
+<!-- generated:ko.profile-custom-mode -->
 ```
 -rw-------  /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 ```
+<!-- /generated -->
 
 종류마다 파일이 따로라서 다른 백엔드를 골라도 이미 쓴 프로필은 바뀌지 않는다. 터미널 두 개에서
 서로 다른 백엔드를 동시에 쓸 수 있다.
@@ -398,16 +414,21 @@ codex exec -p ccswitch-omlx "Reply with the single word OK."
 `POST /v1/messages` 를 Anthropic 응답 꼴로 받는 것이면 무엇이든 된다: llama.cpp 서버,
 다른 기계의 LM Link, LiteLLM, 사내 게이트웨이, 시험 픽스처.
 
+<!-- generated:ko.custom -->
 ```
 $ claude-switch custom set --base http://127.0.0.1:19423 --token demokey1234567890 --model echo-model
 declared: 127.0.0.1 http://127.0.0.1:19423
-serving: 1 models
-  echo-model n_ctx=65536
+serving: 4 models
+  mock-model n_ctx=200000
+  Qwen4-35B-A3B-oQ4e-mtp n_ctx=200000
+  Qwen4-35B-A3B-oQ8e-mtp n_ctx=200000
+  MarkItDown n_ctx=200000
 $ claude-switch custom show
 base: http://127.0.0.1:19423
 token: keychain demo…7890
 model: echo-model
 ```
+<!-- /generated -->
 
 끝의 `/v1` 은 지운다. Claude Code가 `/v1/messages` 를 스스로 붙이기 때문이다. 키는 이 앱의
 config에 저장되고 화면에는 마스킹된 꼴로만 나온다. 메뉴에도 같은 항목이 있다:
@@ -417,7 +438,7 @@ config에 저장되고 화면에는 마스킹된 꼴로만 나온다. 메뉴에�
 
 ![이전 판에서 클릭한 뒤의 메뉴. 머리줄은 `Current: custom · http://127.0.0.1:19430`, `Applies to NEW claude sessions`,
 결과 줄은 `✓ Switched → 127.0.0.1 · echo-model ⚠ engine residency not measured: no conversation-cache
-lines in the engine log`. 체크 표시는 `Custom endpoint`에 있고 `Official Claude API`,
+lines in the engine log`(이전 판 문구). 체크 표시는 `Custom endpoint`에 있고 `Official Claude API`,
 `LM Studio (Bionic) (stopped)`, `Strata` 는 체크되지 않았다](docs/assets/switched.png)
 
 이 ⚠ 줄은 측정이 없을 때 창을 쓰지 않는 규칙의 결과다. 측정된 `bytes/token` 과 측정된
@@ -458,6 +479,7 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
 
 `claude-switch help` 출력(UI 언어가 한국어일 때. 영어일 때는 영어로 나온다):
 
+<!-- generated:ko.help -->
 ```
   status [--json]                  선택한 백엔드, 옵션 없는 `claude` 의 백엔드, 감지 결과
   list                             지원 백엔드
@@ -503,7 +525,13 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
                                    (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
   watch [--minutes N] [--json]     세션별 컨텍스트 토큰 부하
   statusline                       (claude statusLine 훅: stdin JSON → 한 줄)
+
+사용법 오류(없는 명령·플래그, 값이 빠진 값 플래그, 그 명령이 받지 않는 kind)는 종료 코드 64 로
+끝나고 stderr 에 한 줄을 낸다. --json(local command 는 --format json)이면 대신 stdout 에 JSON
+오류 문서 하나를 낸다. 값 플래그는 --flag=value 로도 받는다. 그 명령의 플래그 이름과 같은 값은
+= 뒤에만 적는다.
 ```
+<!-- /generated -->
 
 `src/Sources/claude-switch/CLIArgs.swift` 의 명령 표(`CLICommand`)가 하위 명령마다 값을 받는 플래그,
 값이 없는 플래그, `<kind>` 를 받는지를 적고, 해석기 하나가 그 표를 읽어 모든 하위 명령의 인자를 나눈다. 사용법

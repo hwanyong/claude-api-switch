@@ -2,6 +2,7 @@
 
 Measured on 2026-11-15 on a Mac mini, macOS, Claude Code 2.1.325 (`/opt/homebrew/bin/claude`).
 Every claim below came from a command that was run on that machine, and the command is printed.
+The outputs printed here are records of those runs against a real LM Studio and a real Strata. They are not generated: `tests/gen_doc_outputs.sh` asks neither (TESTING.md, "Documentation outputs").
 
 ## Conclusion
 

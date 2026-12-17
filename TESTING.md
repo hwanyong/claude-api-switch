@@ -238,7 +238,7 @@ Run on the Mac Studio against the real oMLX 0.8.6rc2, with `CLAUDE_CONFIG_DIR`,
 | What was run | Result |
 | --- | --- |
 | `models omlx`, `check omlx`, `policy omlx` | exit code 0; `oMLX: OK (HTTP 200) model=Qwen4-35B-A3B-oQ8e-mtp` |
-| `switch omlx`, `switch official` | exit code 0; `apiKeyHelper` `backend-key omlx`, no `ANTHROPIC_AUTH_TOKEN` |
+| `switch omlx`, `switch official` | exit code 0; `apiKeyHelper` `backend-key omlx` (that day's form; since card k30 it is `backend-key omlx --for <base URL>` and the form without `--for` exits 1), no `ANTHROPIC_AUTH_TOKEN` |
 | `profile omlx`, `profile omlx --tier sonnet`, `profile omlx --tool codex` | exit code 0; profile and Codex file mode 0600 |
 | `local status --serving --json`, `local check omlx --json`, `local command omlx` for `claude` (shell and `--format json`) and `codex` | exit code 0 |
 | `local run omlx --tool claude -p "Summarise README.md" -- --output-format json` | exit code 0 after 44 s, `subtype` `success` |
