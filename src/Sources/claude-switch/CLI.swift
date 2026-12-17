@@ -3,6 +3,58 @@ import Foundation
 /// `schema_version` of `policy --json`, counted apart from the `local` group's.
 private let POLICY_SCHEMA_VERSION = 1
 
+/// `policy` arguments (flags that carry a value, and flags that do not). `--json` is the only
+/// one that does not edit the stored override.
+private let POLICY_VALUED_FLAGS: Set<String> = ["--window", "--sessions", "--wait"]
+private let POLICY_BOOL_FLAGS: Set<String> = ["--hard", "--soft", "--statusline", "--no-statusline", "--json"]
+private let POLICY_KINDS = ["official", "console", "hybrid", "lmstudio", "strata", "custom", "omlx"]
+
+/// True when `a` holds a flag that edits the stored override (every `policy` flag but `--json`).
+private func policyEdits(_ a: LocalArgs) -> Bool {
+    !a.values.isEmpty || !a.flags.subtracting(["--json"]).isEmpty
+}
+
+/// The one `[kind]` positional of `policy`, or nil for the default group. A usage error when
+/// there is more than one positional, when it is not a backend kind, or when an edit flag comes
+/// without a kind (an edit changes one backend's stored override, never a group of them).
+private func policyKindArg(_ a: LocalArgs) throws(SessionFailure) -> String? {
+    guard a.positional.count <= 1 else {
+        throw SessionFailure(.usage, "unexpected argument: \(a.positional.dropFirst().joined(separator: " "))")
+    }
+    guard let kind = a.positional.first else {
+        guard !policyEdits(a) else {
+            throw SessionFailure(.usage, "a flag that edits the stored policy needs a <kind>",
+                                 candidates: POLICY_KINDS)
+        }
+        return nil
+    }
+    guard POLICY_KINDS.contains(kind) else {
+        throw SessionFailure(.usage, "unknown kind: \(kind)", candidates: POLICY_KINDS)
+    }
+    return kind
+}
+
+/// Applies the edit flags of `policy` to `ov`.
+private func applyPolicyFlags(_ a: LocalArgs, to ov: inout BackendPolicy) throws(SessionFailure) {
+    if let w = a.values["--window"] {
+        if w == "auto" || w == "off" { ov.compactWindow = nil; ov.autoWindow = (w == "off") }
+        else if let v = parseTokenAmount(w) { ov.compactWindow = v }
+        else { throw SessionFailure(.usage, "bad --window: \(w)", candidates: ["auto", "off", "<tokens, e.g. 120k>"]) }
+    }
+    if let n = a.values["--sessions"] {
+        guard let v = Int(n) else { throw SessionFailure(.usage, "bad --sessions: \(n) (integer)") }
+        ov.sessions = max(1, v)
+    }
+    if let n = a.values["--wait"] {
+        guard let v = Int(n) else { throw SessionFailure(.usage, "bad --wait: \(n) (seconds, integer)") }
+        ov.coldPrefillSeconds = max(0, v)
+    }
+    if a.flags.contains("--hard") { ov.hard = true }
+    if a.flags.contains("--soft") { ov.hard = false }
+    if a.flags.contains("--no-statusline") { ov.statusLine = false }
+    if a.flags.contains("--statusline") { ov.statusLine = true }
+}
+
 func cliMain(_ args: [String]) -> Int32 {
     func opt(_ name: String) -> String? {
         if let i = args.firstIndex(of: name), i + 1 < args.count { return args[i + 1] }
@@ -291,30 +343,26 @@ func cliMain(_ args: [String]) -> Int32 {
 
     case "policy":
         // policy [kind] [--window 120k] [--sessions N] [--wait S] [--hard|--soft] [--json]
-        var kindArg: String? = nil
-        for a in rest where !a.hasPrefix("-") { kindArg = a; break }
-        var kinds: [BackendKind] = kindArg != nil
-            ? (BackendKind(rawValue: kindArg!).map { [$0] } ?? [])
-            : [.strata, .lmstudio]
+        let json = args.contains("--json")
+        let parsed: LocalArgs
+        let kindArg: String?
+        do {
+            parsed = try parseLocalArgs(rest, valued: POLICY_VALUED_FLAGS, flags: POLICY_BOOL_FLAGS)
+            kindArg = try policyKindArg(parsed)
+        } catch let e {
+            return fail(e, command: "policy", json: json, schemaVersion: POLICY_SCHEMA_VERSION)
+        }
+        var kinds: [BackendKind] = kindArg.flatMap { BackendKind(rawValue: $0) }.map { [$0] } ?? [.strata, .lmstudio]
         if kindArg == nil && Store.load().custom?.base.isEmpty == false { kinds.append(.custom) }
-        if kindArg != nil && kinds.isEmpty { print("unknown backend: \(kindArg!)"); return 2 }
-        // flags edit the stored override before printing
-        for kind in kinds {
+        // flags edit the stored override before printing; the loop saves only for one named kind
+        for kind in kinds where policyEdits(parsed) {
             var ov = Store.policy(kind)
-            var touched = false
-            if let w = opt("--window") {
-                if w == "auto" || w == "off" { ov.compactWindow = nil; ov.autoWindow = (w == "off") }
-                else if let v = parseTokenAmount(w) { ov.compactWindow = v }
-                else { print("bad --window: \(w)"); return 2 }
-                touched = true
+            do {
+                try applyPolicyFlags(parsed, to: &ov)
+            } catch let e {
+                return fail(e, command: "policy", json: json, schemaVersion: POLICY_SCHEMA_VERSION)
             }
-            if let n = opt("--sessions"), let v = Int(n) { ov.sessions = max(1, v); touched = true }
-            if let n = opt("--wait"), let v = Int(n) { ov.coldPrefillSeconds = max(0, v); touched = true }
-            if args.contains("--hard") { ov.hard = true; touched = true }
-            if args.contains("--soft") { ov.hard = false; touched = true }
-            if args.contains("--no-statusline") { ov.statusLine = false; touched = true }
-            if args.contains("--statusline") { ov.statusLine = true; touched = true }
-            if touched { Store.setPolicy(kind, ov) }
+            Store.setPolicy(kind, ov)
         }
         // --json prints one document after the loop: one `backends` entry per kind, also for one kind.
         var entries: [[String: Any]] = []

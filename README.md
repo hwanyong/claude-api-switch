@@ -144,6 +144,12 @@ claude-switch policy --json                                         # machine-re
 entry. Keys are sorted. A number that is not known is `0` and an unknown `model` is `""`.
 `resident` is present only when the engine residency was measured.
 
+A flag that changes the stored policy (`--window`, `--sessions`, `--wait`, `--hard`, `--soft`,
+`--statusline`, `--no-statusline`) needs a `<kind>`. Without one, `policy` exits 64 and stores nothing.
+An unknown `<kind>`, an unknown flag or a bad value also exits 64. With `--json`, stdout then holds one
+document `{"schema_version": 1, "command": "policy", "ok": false, "error": {...}}` (same `error` keys as
+`local`); without it, one line goes to stderr.
+
 ```json
 {
   "backends" : [

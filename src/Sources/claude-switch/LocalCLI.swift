@@ -26,7 +26,7 @@ private func exitCode(_ code: SessionFailure.Code) -> Int32 {
 
 // MARK: - arguments
 
-private struct LocalArgs {
+struct LocalArgs {
     var positional: [String] = []
     var values: [String: String] = [:]
     var flags: Set<String> = []
@@ -36,7 +36,7 @@ private struct LocalArgs {
 
 /// Splits `args` by the subcommand's known flags. An unknown flag or a flag without its value
 /// is a usage error (exit 64).
-private func parseLocalArgs(_ args: [String], valued: Set<String>,
+func parseLocalArgs(_ args: [String], valued: Set<String>,
                             flags: Set<String>) throws(SessionFailure) -> LocalArgs {
     var out = LocalArgs()
     var i = 0
@@ -110,8 +110,10 @@ private func printErr(_ s: String) {
 }
 
 /// Reports `e` and returns its exit code. With `json` the failure document goes to stdout;
-/// otherwise one line goes to stderr. `extra` adds keys to the document.
-private func fail(_ e: SessionFailure, command: String, json: Bool, extra: [String: Any] = [:]) -> Int32 {
+/// otherwise one line goes to stderr. `extra` adds keys to the document. `schemaVersion` is the
+/// counter of the command's own document; `nil` is the `local` group's.
+func fail(_ e: SessionFailure, command: String, json: Bool, schemaVersion: Int? = nil,
+          extra: [String: Any] = [:]) -> Int32 {
     let code = exitCode(e.code)
     guard json else {
         printErr("claude-switch \(command): \(e.message)")
@@ -119,7 +121,7 @@ private func fail(_ e: SessionFailure, command: String, json: Bool, extra: [Stri
         return code
     }
     var d = extra
-    d["schema_version"] = LOCAL_SCHEMA_VERSION
+    d["schema_version"] = schemaVersion ?? LOCAL_SCHEMA_VERSION
     d["command"] = command
     d["ok"] = false
     d["error"] = ["code": e.code.rawValue, "exit": Int(code), "message": e.message,

@@ -136,6 +136,12 @@ claude-switch policy --json                                         # 기계 판
 항목 하나만 담는다. 키는 정렬된다. 알 수 없는 수는 `0`, 알 수 없는 `model` 은 `""` 이다.
 `resident` 는 엔진 상주량을 측정했을 때만 있다.
 
+저장된 정책을 바꾸는 플래그(`--window`, `--sessions`, `--wait`, `--hard`, `--soft`, `--statusline`,
+`--no-statusline`)에는 `<kind>` 가 필요하다. 없으면 `policy` 는 종료 코드 64 로 끝나고 아무것도 저장하지
+않는다. 없는 `<kind>`, 없는 플래그, 잘못된 값도 종료 코드 64 다. `--json` 이면 stdout 에
+`{"schema_version": 1, "command": "policy", "ok": false, "error": {...}}` 문서 하나가 나오고(`error` 키는
+`local` 과 같다), 아니면 stderr 에 한 줄이 나온다.
+
 ```json
 {
   "backends" : [
