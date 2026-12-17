@@ -79,6 +79,8 @@ check "config.json keeps custom.base and custom.model" $?
 echo "### 2. store, write profiles, run: no key under <AppSupport> or CLAUDE_CONFIG_DIR"
 cs custom set --base $(at custom) --token ${KEY[custom]} --model mock-model
 echo "    custom set --token -> exit $rc"
+n=$((n+1)); print -r -- ${KEY[lmstudio]} | $BIN lmstudio token set --stdin > $T/out/$n.out 2> $T/out/$n.err; rc=$?
+echo "    lmstudio token set --stdin -> exit $rc"
 for k in lmstudio custom; do
   cs profile $k; echo "    profile $k -> exit $rc"
   cs switch $k --no-autostart; echo "    switch $k -> exit $rc"
@@ -122,5 +124,22 @@ held=$(cfgtokens)
 [[ $(shasum -a 256 < "$APP/config.json") == $sum ]]; check "config.json unchanged: $held" $?
 [[ -s $T/out/$n.err ]]; check "the failure is reported on stderr" $?
 ! grep -q -F -f $T/keys.only $T/out/$n.err; check "the report holds no key" $?
+echo "### 5. lmstudio token show and clear, usage errors"
+cs lmstudio token show
+echo "    lmstudio token show -> exit $rc, stdout: $(cat $T/out/$n.out)"
+! grep -q -F -f $T/keys.only $T/out/$n.out && ! grep -q -F -e "${KEY[lmstudio][1,4]}" -e "${KEY[lmstudio][-4,-1]}" $T/out/$n.out
+check "show prints neither the token nor its first or last four characters" $?
+cs lmstudio token clear
+items=$(kcitems)
+[[ $rc == 0 && $items != *ClaudeAPISwitch.lmstudio* ]]; check "lmstudio token clear -> exit $rc, Keychain file: $items" $?
+cs lmstudio token show
+said=$(cat $T/out/$n.out)
+[[ $rc == 1 && $said == "lmstudio token: none" ]]; check "show after clear -> exit $rc, stdout: $said" $?
+for args in "lmstudio token" "lmstudio token set" "lmstudio token show --token x" "lmstudio token set --token" "lmstudio token remove" "lmstudio" ; do
+  cs ${=args}
+  bytes=$(wc -c < $T/out/$n.out | tr -d ' ') said=$(head -1 $T/out/$n.err)
+  [[ $rc == 64 && $bytes == 0 && -n $said ]]
+  check "$args -> exit $rc, stdout $bytes bytes, stderr: $said" $?
+done
 echo "FAIL rows: $fails"
 exit $fails

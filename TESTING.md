@@ -163,7 +163,7 @@ folder, and prints no key value.
 | `tests/probe_file_modes.sh` | `zsh tests/probe_file_modes.sh <binary> <label> <empty folder>` | the mode of every file claude-switch wrote and of the two global files |
 | `tests/test_console_e2e.py` | `python3 tests/test_console_e2e.py`, with the executable at `src/.build/release/claude-switch` | the `console`, `hybrid`, `ask` and MCP paths against a mock Console API; `ALL_CONSOLE_E2E_ASSERTIONS_PASSED` and exit 0 |
 | `tests/mock_cred_origin.py` | `python3 -I tests/mock_cred_origin.py <port> <name> <keys file> <log file>` | an Anthropic-compatible mock (also the oMLX GETs) that logs, per request, the name of the key in `x-api-key` and in `Authorization`, `empty`, `none`, or the length of an unknown value; never a value. `POST /v1/messages` answers 401 without a key from the keys file |
-| `tests/probe_keychain_tokens.sh` | `zsh tests/probe_keychain_tokens.sh <binary> <label> <empty folder>` | section O: an earlier `config.json` with both tokens, what is left in it and in the Keychain file after one command; files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set`, `profile` and `switch`; the key name each mock received from a real `claude -p`; a failing Keychain write |
+| `tests/probe_keychain_tokens.sh` | `zsh tests/probe_keychain_tokens.sh <binary> <label> <empty folder>` | section O: an earlier `config.json` with both tokens, what is left in it and in the Keychain file after one command; files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set`, `lmstudio token set`, `profile` and `switch`; the key name each mock received from a real `claude -p`; a failing Keychain write; `lmstudio token show` and `clear`, and its usage errors |
 | `tests/probe_key_binding.sh` | `zsh tests/probe_key_binding.sh <binary> <label> <empty folder>` | section M: two `mock_cred_origin.py` on 127.0.0.1, a real `claude -p` per session, and which key name reached which mock |
 | `tests/mock_omlx.py` | `python3 -I tests/mock_omlx.py <port> <key file>` | serves `GET /health`, `/v1/models/status`, `/api/status` from `tests/mock_omlx_*.json` and answers 400 to the two route probes |
 
@@ -328,13 +328,15 @@ a stand-in `lms` under `CFFIXED_USER_HOME`.
 
 | Check | 8e937f6 | card k46 |
 | --- | --- | --- |
-| exit code (number of `FAIL` rows) / `PASS` rows | 4 / 8 | 0 / 12 |
+| exit code (number of `FAIL` rows) / `PASS` rows | 12 / 9 | 0 / 21 |
 | `config.json` with `lmstudioToken` and `custom.token`, then `status --json` | both stay in `config.json`; no Keychain file | neither in `config.json`; the Keychain file holds both; `custom.base` and `custom.model` kept |
-| files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set --token`, `profile` and `switch` for `lmstudio` and `custom` (`grep -r -l -F -f`) | 2: `config.json`, `profiles/claude/lmstudio.json` | 0 |
+| files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set --token`, `lmstudio token set --stdin`, `profile` and `switch` for `lmstudio` and `custom` (`grep -r -l -F -f`) | 2: `config.json`, `profiles/claude/lmstudio.json` | 0 |
 | `lmstudio.json` | `apiKeyHelper` `""`, `ANTHROPIC_AUTH_TOKEN` the token | `apiKeyHelper` `backend-key lmstudio --for '<base URL>'`, `ANTHROPIC_AUTH_TOKEN` `""` |
 | real `claude -p --settings <profile>` and `claude-switch run <kind> -- -p`, `lmstudio` | exit 0; `x-api-key` none, `Authorization` the LM Studio key | exit 0; `x-api-key` and `Authorization` both the LM Studio key |
 | the same for `custom` | exit 0; both headers the custom key | exit 0; both headers the custom key |
 | the Keychain file in a folder without write permission, `config.json` with both tokens, `list` | no message | `config.json` unchanged (sha256), one line on stderr naming the item and `config.json`, no key in it; `list` exit 0 |
+| `lmstudio token show`, `clear`, `show` | no such command, exit 2 | `stored (Keychain ClaudeAPISwitch.lmstudio)` exit 0 with no part of the token; after `clear` the Keychain file has no `ClaudeAPISwitch.lmstudio` item; `none` exit 1 |
+| `lmstudio token`, `lmstudio token set` with an empty stdin, `show --token x`, `set --token`, `remove`, `lmstudio` | exit 2, usage on stdout | exit 64, stdout empty, one line on stderr |
 | test keys in any output | 0 | 0 |
 
 Claude Code 2.1.350 sends an `apiKeyHelper` value in both `x-api-key` and `Authorization: Bearer`,
@@ -343,6 +345,8 @@ test against the real server is left to a separate card, one local model service
 
 Broken on purpose: `sessionCredential` with its old `lmstudio` case (the token in the profile). That
 build gave 1 `FAIL` row, `files holding a test key: 1`, `<AppSupport>/profiles/claude/lmstudio.json`.
+A build whose `lmstudio token show` prints `maskSecret` of the token gave 1 `FAIL` row, `show prints
+neither the token nor its first or last four characters`.
 
 `probe_backend_key.sh` gained `lmstudio` rows: the token is printed for the server config port and
 for 1234, refused for another port and for the old form without `--for`. With the k46 build,

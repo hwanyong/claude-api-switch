@@ -34,6 +34,61 @@ private func policyKindArg(_ a: LocalArgs) throws(SessionFailure) -> String? {
     return kind
 }
 
+/// `lmstudio token set [--token K | --stdin] | show | clear`: LM Studio's API token in the Keychain
+/// (`KeychainItem.lmstudio`). `show` says only whether one is stored. Usage errors exit 64 with the
+/// message on stderr (`fail`); a Keychain write or delete that fails exits 73.
+private func lmstudioTokenMain(_ rest: [String]) -> Int32 {
+    let subs = ["set", "show", "clear"]
+    let a: LocalArgs
+    do throws(SessionFailure) {
+        guard rest.first == "token" else {
+            throw SessionFailure(.usage, "usage: lmstudio token set [--token K | --stdin] | show | clear")
+        }
+        a = try parseLocalArgs(Array(rest.dropFirst()), valued: ["--token"], flags: ["--stdin"])
+        guard a.positional.count == 1, subs.contains(a.positional[0]) else {
+            throw SessionFailure(.usage, "lmstudio token needs one of set, show, clear", candidates: subs)
+        }
+        guard a.positional[0] == "set" || (a.values.isEmpty && a.flags.isEmpty) else {
+            throw SessionFailure(.usage, "--token and --stdin belong to lmstudio token set")
+        }
+    } catch let e {
+        return fail(e, command: "lmstudio token", json: false)
+    }
+    let item = KeychainItem.lmstudio
+    let rewrite = "sessions started with claude-switch run lmstudio use it; for a --settings profile run: claude-switch profile lmstudio"
+    switch a.positional[0] {
+    case "set":
+        var token = a.values["--token"]
+        if token == nil && (a.flags.contains("--stdin") || isatty(STDIN_FILENO) == 0) {
+            let d = FileHandle.standardInput.readDataToEndOfFile()
+            token = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let t = token, !t.isEmpty else {
+            return fail(SessionFailure(.usage, "lmstudio token set needs --token K or --stdin with a token"),
+                        command: "lmstudio token", json: false)
+        }
+        guard writeKeychainKey(item, t) else {
+            return fail(SessionFailure(.cannotWrite, "cannot store the token in the Keychain (\(item.rawValue))"),
+                        command: "lmstudio token", json: false)
+        }
+        logEvent("lmstudio.token.set")
+        print("stored in the Keychain (\(item.rawValue)); " + rewrite)
+        return 0
+    case "show":
+        let stored = readKeychainKey(item) != nil
+        print("lmstudio token: " + (stored ? "stored (Keychain \(item.rawValue))" : "none"))
+        return stored ? 0 : 1
+    default:
+        guard deleteKeychainKey(item) else {
+            return fail(SessionFailure(.cannotWrite, "cannot remove the token from the Keychain (\(item.rawValue))"),
+                        command: "lmstudio token", json: false)
+        }
+        logEvent("lmstudio.token.clear")
+        print("cleared; " + rewrite)
+        return 0
+    }
+}
+
 /// Applies the edit flags of `policy` to `ov`.
 private func applyPolicyFlags(_ a: LocalArgs, to ov: inout BackendPolicy) throws(SessionFailure) {
     if let w = a.values["--window"] {
@@ -220,6 +275,9 @@ func cliMain(_ args: [String]) -> Int32 {
             print("usage: console set [--key K | --stdin] [--model id|auto] | show | clear")
             return 2
         }
+
+    case "lmstudio":
+        return lmstudioTokenMain(rest)
 
     case "custom":
         // custom set --base URL [--token K] [--model id] [--title NAME] | show | clear

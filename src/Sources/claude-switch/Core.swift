@@ -535,6 +535,9 @@ let STRINGS: [String: (String, String)] = [
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        declare one Anthropic-compatible endpoint
       custom show | custom clear       print / remove the declared endpoint
+      lmstudio token set [--token K|--stdin]
+                                       store LM Studio's API token in macOS Keychain
+      lmstudio token show | clear      say whether one is stored / remove it
       models <kind>                    detected models (n_ctx / max_input_tokens)
       check <kind>                     POST /v1/messages round trip
       profile <kind> [--model id]      write a session profile + print its command
@@ -576,6 +579,9 @@ let STRINGS: [String: (String, String)] = [
       custom set --base URL [--token K] [--model id] [--title NAME]
                                        Anthropic 호환 엔드포인트 하나 선언
       custom show | custom clear       선언된 엔드포인트 출력 / 삭제
+      lmstudio token set [--token K|--stdin]
+                                       LM Studio API 토큰을 macOS 키체인에 저장
+      lmstudio token show | clear      저장 여부 출력 / 삭제
       models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
       check <kind>                     POST /v1/messages 왕복 확인
       profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력

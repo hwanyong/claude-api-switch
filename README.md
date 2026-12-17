@@ -496,6 +496,9 @@ action runs it shows `hourglass`.
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    declare one Anthropic-compatible endpoint
   custom show | custom clear       print / remove the declared endpoint
+  lmstudio token set [--token K|--stdin]
+                                   store LM Studio's API token in macOS Keychain
+  lmstudio token show | clear      say whether one is stored / remove it
   models <kind>                    detected models (n_ctx / max_input_tokens)
   check <kind>                     POST /v1/messages round trip
   profile <kind> [--model id]      write a session profile + print its command
@@ -544,7 +547,7 @@ Detection, per backend:
 | Rule | Where |
 | --- | --- |
 | No key is copied into a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind> --for <base URL>`, which reads the key when asked (oMLX and Strata: that backend's own file; custom and LM Studio: the Keychain) and prints it only while that backend's address is still the `--for` URL | `sessionCredential`, `backendKey` |
-| The Console key, the custom endpoint key and the LM Studio token are kept in the login Keychain, one generic password each: `ClaudeAPISwitch.console`, `ClaudeAPISwitch.custom`, `ClaudeAPISwitch.lmstudio`. `config.json` holds none of them | `KeychainItem` in `Core.swift` |
+| The Console key, the custom endpoint key and the LM Studio token are kept in the login Keychain, one generic password each: `ClaudeAPISwitch.console`, `ClaudeAPISwitch.custom`, `ClaudeAPISwitch.lmstudio`, set with `console set`, `custom set --token` and `lmstudio token set`. `config.json` holds none of them, and `lmstudio token show` says only whether a token is stored | `KeychainItem` in `Core.swift` |
 | A `config.json` written by an earlier version can hold `custom.token` and `lmstudioToken`. The next start (app or CLI) writes them to the Keychain, then removes them from `config.json`; if a Keychain write fails, `config.json` is left as it was and the error goes to stderr or to the menu | `Store.migrateTokens` |
 | The app's own log and config never hold it in plaintext: `logEvent` masks any field whose key contains `token` or `key` | `Core.swift` |
 | Menu and CLI print `first4…last4`, and `****` for keys of 8 characters or fewer | `maskSecret` |
@@ -559,7 +562,6 @@ Detection, per backend:
 - Context-window truth depends on the endpoint reporting `meta.n_ctx`. An endpoint that does not is warned about, and no window is published for it.
 - Claude Code merges a session profile over your global settings key by key. The profile blanks every managed key it does not set, but other `env` keys of your own stay in effect.
 - Codex sessions are offered for oMLX only; the other backends have not had a Codex turn run against them.
-- There is no command to store an LM Studio token. One that an earlier version kept in `config.json` is moved to the Keychain.
 - A `.app` bundle is ad-hoc signed. Gatekeeper complains, and there is no notarization.
 - The Strata instance JSON format is reverse-engineered from files on disk; an app update can change it and detection will fail.
 

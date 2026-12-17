@@ -478,6 +478,9 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    Anthropic 호환 엔드포인트 하나 선언
   custom show | custom clear       선언된 엔드포인트 출력 / 삭제
+  lmstudio token set [--token K|--stdin]
+                                   LM Studio API 토큰을 macOS 키체인에 저장
+  lmstudio token show | clear      저장 여부 출력 / 삭제
   models <kind>                    감지된 모델 목록 (컨텍스트 크기 포함)
   check <kind>                     POST /v1/messages 왕복 확인
   profile <kind> [--model id]      세션 프로파일 생성 + 명령 출력
@@ -526,7 +529,7 @@ cc-ask -s 17c91624 -f "읽기 전용 질문"       # 원본 세션 기록을 수
 | 규칙 | 코드 위치 |
 | --- | --- |
 | 키는 프로필에 복사하지 않는다. `apiKeyHelper`(Codex 는 `auth.command`)가 `claude-switch backend-key <kind> --for <base URL>` 을 실행하고, 그 명령이 요청 시점에 키를 읽어(oMLX · Strata 는 그 백엔드의 파일, 커스텀 · LM Studio 는 키체인), 그 백엔드의 주소가 `--for` URL 그대로일 때만 낸다 | `sessionCredential`, `backendKey` |
-| 콘솔 키, 커스텀 엔드포인트 키, LM Studio 토큰은 로그인 키체인에 일반 암호 항목 하나씩으로 둔다: `ClaudeAPISwitch.console`, `ClaudeAPISwitch.custom`, `ClaudeAPISwitch.lmstudio`. `config.json` 에는 어느 것도 없다 | `Core.swift` 의 `KeychainItem` |
+| 콘솔 키, 커스텀 엔드포인트 키, LM Studio 토큰은 로그인 키체인에 일반 암호 항목 하나씩으로 둔다: `ClaudeAPISwitch.console`, `ClaudeAPISwitch.custom`, `ClaudeAPISwitch.lmstudio`. 저장은 `console set`, `custom set --token`, `lmstudio token set` 으로 한다. `config.json` 에는 어느 것도 없고, `lmstudio token show` 는 토큰이 저장되어 있는지만 출력한다 | `Core.swift` 의 `KeychainItem` |
 | 이전 판이 쓴 `config.json` 에는 `custom.token` · `lmstudioToken` 이 있을 수 있다. 다음 시작(앱이나 CLI) 때 그 값을 키체인에 쓰고 나서 `config.json` 에서 지운다. 키체인 쓰기가 실패하면 `config.json` 을 그대로 두고 오류를 stderr 나 메뉴에 알린다 | `Store.migrateTokens` |
 | 이 앱의 로그와 config에는 평문으로 남기지 않는다: `logEvent` 는 키 이름에 `token` 이나 `key` 가 들어간 필드를 마스킹한다 | `Core.swift` |
 | 메뉴와 CLI는 `first4…last4`, 8자 이하는 `****` 로 출력한다 | `maskSecret` |
@@ -541,7 +544,6 @@ cc-ask -s 17c91624 -f "읽기 전용 질문"       # 원본 세션 기록을 수
 - 컨텍스트 창 진실은 엔드포인트가 `meta.n_ctx` 를 보고하는지에 달려 있다. 보고하지 않는 엔드포인트는 경고하고 창을 쓰지 않는다.
 - Claude Code 는 세션 프로필을 전역 settings 위에 키 단위로 겹친다. 프로필은 정하지 않는 관리 키를 비우지만, 사용자가 추가한 다른 `env` 키는 적용된 채로 남는다.
 - Codex 세션은 oMLX 에만 제공한다. 다른 백엔드에는 Codex 턴을 돌려 보지 않았다.
-- LM Studio 토큰을 저장하는 명령은 없다. 이전 판이 `config.json` 에 둔 토큰은 키체인으로 옮긴다.
 - `.app` 번들은 ad-hoc 서명이다. Gatekeeper가 막고, 공증은 없다.
 - Strata 인스턴스 JSON 규식은 디스크의 파일에서 역공학한 것이다. 앱 갱신으로 규식이 바뀌면 감지가 실패한다.
 
