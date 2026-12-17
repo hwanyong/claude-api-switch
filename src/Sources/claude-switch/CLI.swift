@@ -7,7 +7,7 @@ private let POLICY_SCHEMA_VERSION = 1
 /// one that does not edit the stored override.
 private let POLICY_VALUED_FLAGS: Set<String> = ["--window", "--sessions", "--wait"]
 private let POLICY_BOOL_FLAGS: Set<String> = ["--hard", "--soft", "--statusline", "--no-statusline", "--json"]
-private let POLICY_KINDS = ["official", "console", "hybrid", "lmstudio", "strata", "custom", "omlx"]
+private let POLICY_KINDS: [BackendKind] = BackendKind.allCases.filter { $0 != .unknown }
 
 /// True when `a` holds a flag that edits the stored override (every `policy` flag but `--json`).
 private func policyEdits(_ a: LocalArgs) -> Bool {
@@ -24,12 +24,12 @@ private func policyKindArg(_ a: LocalArgs) throws(SessionFailure) -> String? {
     guard let kind = a.positional.first else {
         guard !policyEdits(a) else {
             throw SessionFailure(.usage, "a flag that edits the stored policy needs a <kind>",
-                                 candidates: POLICY_KINDS)
+                                 candidates: POLICY_KINDS.map(\.rawValue))
         }
         return nil
     }
-    guard POLICY_KINDS.contains(kind) else {
-        throw SessionFailure(.usage, "unknown kind: \(kind)", candidates: POLICY_KINDS)
+    guard let known = BackendKind(rawValue: kind), POLICY_KINDS.contains(known) else {
+        throw SessionFailure(.usage, "unknown kind: \(kind)", candidates: POLICY_KINDS.map(\.rawValue))
     }
     return kind
 }

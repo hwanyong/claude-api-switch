@@ -24,7 +24,7 @@ let MANAGED_KEYS = [ENV_BASE, ENV_TOKEN, ENV_MODEL, ENV_SMALL, ENV_SONNET,
 
 // MARK: - Model types
 
-enum BackendKind: String, Codable {
+enum BackendKind: String, Codable, CaseIterable {
     case official, console, hybrid, lmstudio, strata, custom, omlx, unknown
 }
 
