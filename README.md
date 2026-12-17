@@ -53,7 +53,7 @@ The same binary is a CLI: `claude-switch status`. Inside a `.app` bundle it is a
 `ClaudeAPISwitch.app/Contents/MacOS/claude-switch`.
 
 Pushing a `v*` tag makes GitHub Actions build the bundle on a macOS runner, smoke test
-the binary inside it, and attach `ClaudeAPISwitch.app.zip` to a Release
+the binary inside it, and attach `ClaudeAPISwitch.app.zip` to a [Release](https://github.com/hwanyong/claude-api-switch/releases)
 (`.github/workflows/build.yml`). That bundle is **ad-hoc signed**: no Developer ID
 signature, no notarization, so Gatekeeper blocks a download until `install.sh` clears the
 quarantine flag. Building from source skips all of it.

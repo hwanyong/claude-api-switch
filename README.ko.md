@@ -48,7 +48,7 @@ zsh install.sh                 # /Applications 에 배치하고 실행
 같은 바이너리가 CLI이기도 하다: `claude-switch status`. `.app` 번들 안에서는
 `ClaudeAPISwitch.app/Contents/MacOS/claude-switch` 에 있다.
 
-Release에는 미리 지은 `ClaudeAPISwitch.app.zip` 이 붙는다. 이 번들은 **ad-hoc 서명**이고
+[Release](https://github.com/hwanyong/claude-api-switch/releases)에는 미리 지은 `ClaudeAPISwitch.app.zip` 이 붙는다. 이 번들은 **ad-hoc 서명**이고
 Developer ID 서명과 공증이 없으므로, 다운로드본은 `install.sh` 를 돌려 격리 플래트를
 지우기까지 Gatekeeper가 막는다. 소스에서 직접 빌드하면 이 단계가 없다.
 
