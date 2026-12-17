@@ -229,7 +229,8 @@ private func localStatus(_ args: [String]) -> Int32 {
         kinds = [kind]
     }
     let sources = kinds.map { discoverForSession($0) }
-    let global = globalSelection(cfg: cfg, editor: SettingsEditor(), discovered: sources.map(\.backend))
+    let global = globalSelection(cfg: cfg, discovered: sources.map(\.backend))
+    let selected = selectedBackend(cfg: cfg, discovered: sources.map(\.backend))
     var backends = sources.map(backendStatus)
     if a.flags.contains("--serving") {
         backends = backends.filter { ($0["serving"] as? Bool) == true }
@@ -239,9 +240,8 @@ private func localStatus(_ args: [String]) -> Int32 {
         "command": cmd,
         "generated_at": ISO8601DateFormatter().string(from: Date()),
         "claude_switch": ["exe": selfExe()],
-        "global": ["kind": global.kind.rawValue,
-                   "base": jv(global.base.flatMap { $0.isEmpty ? nil : $0 }),
-                   "model": jv(global.model.flatMap { $0.isEmpty ? nil : $0 })] as [String: Any],
+        "selected": selectionJSON(selected),
+        "global": selectionJSON(global),
         "tools": ["claude": toolJSON(toolInfo("claude")),
                   "codex": toolJSON(toolInfo("codex")),
                   "codex_app": toolJSON(codexAppInfo())],
@@ -253,6 +253,13 @@ private func localStatus(_ args: [String]) -> Int32 {
         printStatusText(doc)
     }
     return 0
+}
+
+/// `selected` and `global` of 4.5.2.
+private func selectionJSON(_ s: BackendSelection) -> [String: Any] {
+    ["kind": s.kind.rawValue,
+     "base": jv(s.base.flatMap { $0.isEmpty ? nil : $0 }),
+     "model": jv(s.model.flatMap { $0.isEmpty ? nil : $0 })]
 }
 
 /// One entry of `backends` (4.5.2). Requests beyond discovery: oMLX GET /api/status, and the
@@ -361,8 +368,10 @@ private func printStatusText(_ doc: [String: Any]) {
         guard let v, !(v is NSNull) else { return "-" }
         return "\(v)"
     }
-    let g = doc["global"] as? [String: Any] ?? [:]
-    print("global: \(str(g["kind"])) · \(str(g["model"])) · \(str(g["base"]))")
+    for name in ["selected", "global"] {
+        let s = doc[name] as? [String: Any] ?? [:]
+        print("\(name): \(str(s["kind"])) · \(str(s["model"])) · \(str(s["base"]))")
+    }
     for (name, v) in (doc["tools"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
         let t = v as? [String: Any] ?? [:]
         print("tool \(name): \(str(t["path"])) \(str(t["version"]))")
@@ -530,7 +539,6 @@ private func localCommand(_ args: [String]) -> Int32 {
 
 private func localRun(_ args: [String]) -> Int32 {
     let cmd = "local run"
-    let exe: String
     let argv: [String]
     do throws(SessionFailure) {
         let a = try parseLocalArgs(args, valued: SESSION_VALUED.union(["-p", "--cwd"]), flags: ["--stdin"])
@@ -546,16 +554,59 @@ private func localRun(_ args: [String]) -> Int32 {
             throw SessionFailure(.usage, "--cwd: cannot enter \(dir)")
         }
         let c = try prepareCommand(kind: kind, tool: tool, mode: mode, a: a, passthrough: a.passthrough)
-        exe = c.argv[0]
         argv = c.argv + (prompt.map { [$0] } ?? [])
     } catch let e {
         return fail(e, command: cmd, json: false)
     }
-    // The tool replaces this process: stdin, stdout, stderr, signals and the exit code are its own.
+    return fail(execTool(argv), command: cmd, json: false)
+}
+
+/// Replaces this process with `argv`: stdin, stdout, stderr, signals and the exit code are the
+/// tool's own. Returns only when the tool cannot start.
+private func execTool(_ argv: [String]) -> SessionFailure {
     let cargs = argv.map { strdup($0) } + [nil]
-    execv(exe, cargs)
-    let why = String(cString: strerror(errno))
-    return fail(SessionFailure(.toolUnavailable, "cannot start \(exe): \(why)"), command: cmd, json: false)
+    execv(argv[0], cargs)
+    return SessionFailure(.toolUnavailable, "cannot start \(argv[0]): \(String(cString: strerror(errno)))")
+}
+
+// MARK: - run (docs/05 5.4)
+
+private let RUN_KINDS: [BackendKind] = BackendKind.allCases.filter { $0 != .unknown }
+
+/// `run [<kind>] [-- claude arguments]`: starts `claude` on <kind>, or on the selected backend.
+/// The profile is written again each time, because the port or the model can have changed. A
+/// backend that does not serve is an error; official is never started in its place.
+func runMain(_ args: [String]) -> Int32 {
+    let argv: [String]
+    do throws(SessionFailure) {
+        argv = try runArgv(args)
+    } catch let e {
+        return fail(e, command: "run", json: false)
+    }
+    return fail(execTool(argv), command: "run", json: false)
+}
+
+private func runArgv(_ args: [String]) throws(SessionFailure) -> [String] {
+    let a = try parseLocalArgs(args, valued: [], flags: [])
+    guard a.positional.count <= 1 else {
+        throw SessionFailure(.usage, "unexpected argument: \(a.positional.dropFirst().joined(separator: " ")) "
+                             + "(claude arguments go after --)")
+    }
+    let kind = a.positional.first.map(BackendKind.init(rawValue:)) ?? Store.load().selectedKind
+    guard let kind, RUN_KINDS.contains(kind) else {
+        throw SessionFailure(.usage, "unknown kind: \(a.positional.first ?? "")", candidates: RUN_KINDS.map(\.rawValue))
+    }
+    guard let exe = findTool("claude") else {
+        throw SessionFailure(.toolUnavailable, "claude is not installed (not on PATH)")
+    }
+    if kind == .official { return [exe] + a.passthrough }
+    // Claude Code uses only the last --settings, so a second one would drop the profile.
+    if a.passthrough.contains(where: { $0 == "--settings" || $0.hasPrefix("--settings=") }) {
+        throw SessionFailure(.usage, "--settings cannot be combined with the \(kind.rawValue) profile: "
+                             + "Claude Code uses only the last one")
+    }
+    let profile = try writeSessionProfile(SessionRequest(kind: kind), source: discoverForSession(kind))
+    return [exe] + profile.claudeOptions + a.passthrough
 }
 
 // MARK: - local check (4.5.5)

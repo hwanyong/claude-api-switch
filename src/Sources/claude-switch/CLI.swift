@@ -82,10 +82,13 @@ func cliMain(_ args: [String]) -> Int32 {
                     "notes": b.notes
                 ])
             }
+            func selection(_ s: BackendSelection) -> [String: Any] {
+                ["kind": s.kind.rawValue, "model": s.model ?? "", "base": s.base ?? ""]
+            }
             let out: [String: Any] = [
-                "current": ["kind": st.currentKind.rawValue,
-                            "model": st.currentModel ?? "",
-                            "base": st.currentBase ?? ""],
+                "selected": selection(st.selected),
+                "current": selection(st.current),
+                "leftovers": st.leftovers.names,
                 "backends": backends
             ]
             if let d = try? JSONSerialization.data(withJSONObject: out,
@@ -93,9 +96,17 @@ func cliMain(_ args: [String]) -> Int32 {
                 print(String(data: d, encoding: .utf8) ?? "")
             }
         } else {
-            print("current: \(st.currentKind.rawValue)" +
-                  (st.currentModel.map { " · \($0)" } ?? "") +
-                  (st.currentBase.map { " · \($0)" } ?? ""))
+            func line(_ s: BackendSelection) -> String {
+                ([s.kind.rawValue] + [s.model, s.base].compactMap { $0 }).joined(separator: " · ")
+            }
+            print("selected: \(line(st.selected))  (claude-switch run)")
+            print("current: \(line(st.current))  (claude without options)")
+            if !st.leftovers.names.isEmpty {
+                print(T("leftover.title"))
+                for n in st.leftovers.names { print("  - \(n)") }
+                print("  " + T("leftover.remove"))
+                for step in st.leftovers.removalSteps { print("    \(step)") }
+            }
             for b in st.backends {
                 print(String(format: "  %-10@ %@", b.kind.rawValue as NSString,
                       (b.serving ? "serving" : (b.present ? "stopped" : "absent"))))
@@ -202,15 +213,7 @@ func cliMain(_ args: [String]) -> Int32 {
             print("model: \(Store.load().modelFor?["console"] ?? "auto")")
             return 0
         case "clear":
-            let cur = gatherStatus().currentKind
-            if cur == .console || cur == .hybrid {
-                _ = switchTo(.official)
-            }
-            _ = deleteConsoleKey()
-            Store.setModel(kind: "console", model: nil)
-            Store.setModel(kind: "hybrid", model: nil)
-            invalidateConsoleCache()
-            logEvent("console.clear")
+            clearConsoleKey()
             print("cleared")
             return 0
         default:
@@ -268,9 +271,12 @@ func cliMain(_ args: [String]) -> Int32 {
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
             print("usage: switch official|console|hybrid|lmstudio|strata|custom|omlx [--model id|auto] [--no-autostart]"); return 2
         }
-        let r = switchTo(kind, model: opt("--model"), autoStart: !args.contains("--no-autostart"))
+        let r = selectBackend(kind, model: opt("--model"), autoStart: !args.contains("--no-autostart"))
         print(r.message)
         return r.ok ? 0 : 1
+
+    case "run":
+        return runMain(rest)
 
     case "models":
         guard let target = rest.first, let kind = BackendKind(rawValue: target) else {
@@ -336,7 +342,7 @@ func cliMain(_ args: [String]) -> Int32 {
         }
         guard let pol = p.policy else { return 1 }
         print(p.path)
-        print(p.claudeCommand ?? "")
+        print(claudeCommandLine(p.claudeOptions))
         print("  " + policyLine(pol) + "  (" + pol.windowReason + ")")
         for w in pol.warnings { print("  " + (w.level == .danger ? "⛔ " : "⚠ ") + w.text) }
         return 0
@@ -453,23 +459,6 @@ func cliMain(_ args: [String]) -> Int32 {
             print(line)
         }
         return 0
-
-    case "backups":
-        for f in SettingsEditor().listBackups() { print(Paths.backups + "/" + f) }
-        return 0
-
-    case "restore":
-        let ed = SettingsEditor()
-        var f = rest.first ?? "latest"
-        if f == "latest" { f = ed.listBackups().first.map { Paths.backups + "/" + $0 } ?? "" }
-        if f.isEmpty { print("no backups"); return 1 }
-        if !f.hasPrefix("/") { f = Paths.backups + "/" + f }
-        do {
-            _ = try ed.restore(backupFile: f)
-            print("restored from \(f)")
-            return 0
-        } catch let e as SettingsFailure { print(e.message); return 1 }
-        catch { print("\(error)"); return 1 }
 
     default:
         printUsage()

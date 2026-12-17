@@ -86,32 +86,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 self.codexInstalled = codex
                 self.lastGather = Date()
                 self.refreshing = false
-                self.setIcon(st.currentKind)
+                self.setIcon(st.selected.kind)
             }
         }
     }
 
     func backend(_ k: BackendKind) -> Backend? { status.backends.first { $0.kind == k } }
 
-    func describeCurrent() -> String {
-        switch status.currentKind {
+    func describeSelected() -> String {
+        switch status.selected.kind {
         case .official:
             return T("menu.official") + ((backend(.official)?.serving ?? true) ? "" : "  ⚠")
         case .console:
             let b = backend(.console)
             let dot = (b?.serving ?? false) ? "●" : "○"
-            return "\(T("menu.console")) \(dot) · \(status.currentModel ?? "auto")"
+            return "\(T("menu.console")) \(dot) · \(status.selected.model ?? "auto")"
         case .hybrid:
             let b = backend(.hybrid)
             let dot = (b?.serving ?? false) ? "●" : "○"
-            return "\(T("menu.hybrid")) \(dot) · \(status.currentModel ?? "auto")"
+            return "\(T("menu.hybrid")) \(dot) · \(status.selected.model ?? "auto")"
         case .custom:
-            return "custom · " + (status.currentBase ?? "?")
+            return "custom · " + (status.selected.base ?? "?")
         default:
-            let b = backend(status.currentKind)
+            let b = backend(status.selected.kind)
             let dot = (b?.serving ?? false) ? "●" : "○"
-            return "\(b?.title ?? status.currentKind.rawValue) \(dot)" +
-                   (status.currentModel.map { " · \($0)" } ?? "")
+            return "\(b?.title ?? status.selected.kind.rawValue) \(dot)" +
+                   (status.selected.model.map { " · \($0)" } ?? "")
         }
     }
 
@@ -194,8 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         // 0. Compact status header
         addDisabled(menu, "Claude API Switch")
-        addDisabled(menu, "  " + T("menu.current") + ": " + describeCurrent())
-        if !lastResult.isEmpty { addDisabled(menu, "  " + lastResult) }
+        addDisabled(menu, "  " + T("menu.current") + ": " + describeSelected())
+        for line in lastResult.split(separator: "\n") { addDisabled(menu, "  " + line) }
+        addLeftoverItem(menu)
         if let pct = loads.compactMap({ $0.pctBudget }).max(), pct >= 80 {
             addDisabled(menu, "  " + (pct >= 100 ? "⛔ " : "⚠ ") + T("menu.ctx.sessions")
                         + " " + String(Int(pct)) + "%")
@@ -212,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let offItem = NSMenuItem(title: T("menu.official"), action: #selector(doSwitch(_:)), keyEquivalent: "")
         offItem.target = self
         offItem.representedObject = BackendKind.official.rawValue
-        offItem.state = (status.currentKind == .official) ? .on : .off
+        offItem.state = (status.selected.kind == .official) ? .on : .off
         if !(backend(.official)?.serving ?? true) {
             offItem.attributedTitle = colored(T("menu.official"), "  (⚠)")
         }
@@ -220,10 +221,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         // 2. Console API Credit group (Full session + Hybrid MCP + Models + Keychain setup)
         let conGroup = NSMenuItem(title: T("menu.console"), action: nil, keyEquivalent: "")
-        conGroup.state = (status.currentKind == .console || status.currentKind == .hybrid) ? .on : .off
+        conGroup.state = (status.selected.kind == .console || status.selected.kind == .hybrid) ? .on : .off
         var conSuffix = ""
-        if status.currentKind == .console { conSuffix = "  (전체)" }
-        else if status.currentKind == .hybrid { conSuffix = "  (MCP)" }
+        if status.selected.kind == .console { conSuffix = "  (전체)" }
+        else if status.selected.kind == .hybrid { conSuffix = "  (MCP)" }
         else if !hasConsole { conSuffix = "  (\(T("state.nokey")))" }
         else if !consoleServing { conSuffix = "  (\(T("state.down")))" }
         if !conSuffix.isEmpty { conGroup.attributedTitle = colored(T("menu.console"), conSuffix) }
@@ -232,13 +233,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let fullItem = NSMenuItem(title: T("menu.console.full"), action: #selector(doSwitch(_:)), keyEquivalent: "")
         fullItem.target = self
         fullItem.representedObject = BackendKind.console.rawValue
-        fullItem.state = (status.currentKind == .console) ? .on : .off
+        fullItem.state = (status.selected.kind == .console) ? .on : .off
         conSub.addItem(fullItem)
 
         let hybItem = NSMenuItem(title: T("menu.hybrid"), action: #selector(doSwitch(_:)), keyEquivalent: "")
         hybItem.target = self
         hybItem.representedObject = BackendKind.hybrid.rawValue
-        hybItem.state = (status.currentKind == .hybrid) ? .on : .off
+        hybItem.state = (status.selected.kind == .hybrid) ? .on : .off
         conSub.addItem(hybItem)
 
         if let cb = backend(.console), cb.serving, !cb.models.isEmpty {
@@ -319,15 +320,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         // 3. Local Engines group (LM Studio + Strata + Models + Server + Context policy)
         let locGroup = NSMenuItem(title: T("menu.local.group"), action: nil, keyEquivalent: "")
-        let isLocalActive = [BackendKind.lmstudio, .strata, .omlx].contains(status.currentKind)
+        let isLocalActive = [BackendKind.lmstudio, .strata, .omlx].contains(status.selected.kind)
         locGroup.state = isLocalActive ? .on : .off
         let lmServing = backend(.lmstudio)?.serving ?? false
         let strServing = backend(.strata)?.serving ?? false
         let omlxServing = backend(.omlx)?.serving ?? false
         var locSuffix = ""
-        if status.currentKind == .lmstudio { locSuffix = "  (LM Studio)" }
-        else if status.currentKind == .strata { locSuffix = "  (Strata)" }
-        else if status.currentKind == .omlx { locSuffix = "  (oMLX)" }
+        if status.selected.kind == .lmstudio { locSuffix = "  (LM Studio)" }
+        else if status.selected.kind == .strata { locSuffix = "  (Strata)" }
+        else if status.selected.kind == .omlx { locSuffix = "  (oMLX)" }
         else if lmServing || strServing || omlxServing { locSuffix = "  (\(T("state.serving")))" }
         if !locSuffix.isEmpty { locGroup.attributedTitle = colored(T("menu.local.group"), locSuffix) }
 
@@ -337,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let it = NSMenuItem(title: T(key), action: #selector(doSwitch(_:)), keyEquivalent: "")
             it.target = self
             it.representedObject = kind.rawValue
-            it.state = (status.currentKind == kind) ? .on : .off
+            it.state = (status.selected.kind == kind) ? .on : .off
             let sv = backend(kind)?.serving ?? false
             it.attributedTitle = colored(T(key), "  (\(sv ? T("state.serving") : T("state.down")))")
             locSub.addItem(it)
@@ -422,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         // 4. Custom Endpoint group
         let cusGroup = NSMenuItem(title: T("menu.custom"), action: nil, keyEquivalent: "")
-        cusGroup.state = (status.currentKind == .custom) ? .on : .off
+        cusGroup.state = (status.selected.kind == .custom) ? .on : .off
         if let cb = backend(.custom), cb.present {
             let stTxt = cb.serving ? cb.title : T("state.down")
             cusGroup.attributedTitle = colored(T("menu.custom"), "  (\(stTxt))")
@@ -433,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                                 action: #selector(doSwitch(_:)), keyEquivalent: "")
             sw.target = self
             sw.representedObject = BackendKind.custom.rawValue
-            sw.state = (status.currentKind == .custom) ? .on : .off
+            sw.state = (status.selected.kind == .custom) ? .on : .off
             if !cb.serving { sw.attributedTitle = colored("\(T("menu.custom.switch")) \(cb.title)", "  (\(T("state.down")))") }
             cusSub.addItem(sw)
 
@@ -478,22 +479,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             toolsSub.addItem(.separator())
         }
-        let restoreItem = NSMenuItem(title: T("menu.restore"), action: nil, keyEquivalent: "")
-        let restoreSub = NSMenu()
-        let backups = SettingsEditor().listBackups()
-        if backups.isEmpty {
-            addDisabled(restoreSub, T("ui.none"))
-        } else {
-            for f in backups.prefix(10) {
-                let mi = NSMenuItem(title: f, action: #selector(doRestore(_:)), keyEquivalent: "")
-                mi.target = self
-                mi.representedObject = Paths.backups + "/" + f
-                restoreSub.addItem(mi)
-            }
-        }
-        restoreItem.submenu = restoreSub
-        toolsSub.addItem(restoreItem)
-
         let openSet = NSMenuItem(title: T("menu.open.settings"), action: #selector(doOpenSettings), keyEquivalent: "")
         openSet.target = self
         toolsSub.addItem(openSet)
@@ -521,6 +506,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(quit)
     }
 
+    /// What an older claude-switch left in the global files and how to remove it, names only
+    /// (docs/05 5.6). No item when nothing is left.
+    private func addLeftoverItem(_ menu: NSMenu) {
+        let left = status.leftovers
+        guard !left.names.isEmpty else { return }
+        let it = NSMenuItem(title: "⚠ " + T("leftover.title"), action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        for n in left.names { addDisabled(sub, n) }
+        sub.addItem(.separator())
+        addDisabled(sub, T("leftover.remove"))
+        for step in left.removalSteps { addDisabled(sub, "  " + step) }
+        it.submenu = sub
+        menu.addItem(it)
+    }
+
     /// oMLX in "Local Engines" (docs/04 4.6): the switch line with its state, the tier models
     /// oMLX's settings.json names (shown, not editable), discovery's notes, and the two copy
     /// items, whose enabled state `validateMenuItem` decides.
@@ -528,7 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let it = NSMenuItem(title: T("menu.omlx"), action: #selector(doSwitch(_:)), keyEquivalent: "")
         it.target = self
         it.representedObject = BackendKind.omlx.rawValue
-        it.state = (status.currentKind == .omlx) ? .on : .off
+        it.state = (status.selected.kind == .omlx) ? .on : .off
         let sv = backend(.omlx)?.serving ?? false
         it.attributedTitle = colored(T("menu.omlx"), "  (\(sv ? T("state.serving") : T("state.down")))")
         sub.addItem(it)
@@ -579,14 +579,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if (kind == .console || kind == .hybrid) && readConsoleKey() == nil {
             guard promptAndStoreConsoleKey() else { return }
         }
-        runWork { switchTo(kind) }
+        runWork { selectBackend(kind) }
     }
 
     @objc func doSwitchWithModel(_ s: NSMenuItem) {
         guard let d = s.representedObject as? [String: String],
               let k = d["kind"], let kind = BackendKind(rawValue: k),
               let model = d["model"] else { return }
-        runWork { switchTo(kind, model: model) }
+        runWork { selectBackend(kind, model: model) }
     }
 
     @objc func doLMToggle() {
@@ -616,10 +616,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
 
-    /// Which backend's overrides the toggles edit: the current one if it is one of
+    /// Which backend's overrides the toggles edit: the selected one if it is one of
     /// ours, otherwise Strata.
     var statusKind: BackendKind {
-        switch status.currentKind {
+        switch status.selected.kind {
         case .lmstudio: return .lmstudio
         case .custom:   return .custom
         case .omlx:     return .omlx
@@ -764,14 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc func doClearConsoleKey(_ s: NSMenuItem) {
-        if status.currentKind == .console || status.currentKind == .hybrid {
-            _ = switchTo(.official)
-        }
-        _ = deleteConsoleKey()
-        Store.setModel(kind: "console", model: nil)
-        Store.setModel(kind: "hybrid", model: nil)
-        invalidateConsoleCache()
-        logEvent("console.clear")
+        clearConsoleKey()
         lastResult = "✓ " + T("menu.console.clear")
         lastGather = nil
         refreshAsync()
@@ -837,9 +830,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let p = writeProfileFile(kind: kind, model: nil) else {
                 return SwitchResult(ok: false, message: "\(kind.rawValue): not serving")
             }
+            let line = claudeCommandLine(p.options)
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(p.command, forType: .string)
-            return SwitchResult(ok: true, message: T("ui.clipboard") + " " + p.command)
+            NSPasteboard.general.setString(line, forType: .string)
+            return SwitchResult(ok: true, message: T("ui.clipboard") + " " + line)
         }
     }
 
@@ -878,21 +872,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             lastResult = "✗ " + (res.error ?? "CLI install failed")
         }
         rebuildMenu()
-    }
-
-    @objc func doRestore(_ s: NSMenuItem) {
-        guard let file = s.representedObject as? String else { return }
-        runWork {
-            do {
-                _ = try SettingsEditor().restore(backupFile: file)
-                return SwitchResult(ok: true,
-                    message: T("ui.restored") + " " + (file as NSString).lastPathComponent)
-            } catch let e as SettingsFailure {
-                return SwitchResult(ok: false, message: e.message)
-            } catch {
-                return SwitchResult(ok: false, message: "\(error)")
-            }
-        }
     }
 
     @objc func doOpenSettings() {

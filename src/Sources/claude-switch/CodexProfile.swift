@@ -97,7 +97,7 @@ func writeCodexProfile(kind: BackendKind, model: String?,
         "",
     ]
     let path = codexProfilePath(kind)
-    guard atomicWrite(path, Data(lines.joined(separator: "\n").utf8), fileMode: 0o600) else {
+    guard atomicWrite(path, Data(lines.joined(separator: "\n").utf8)) else {
         throw SessionFailure(.cannotWrite, "cannot write \(path)")
     }
     return CodexProfile(path: path, name: name, model: info.id, credential: cred)

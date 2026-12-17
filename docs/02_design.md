@@ -1,7 +1,10 @@
 # 2. Design
 
 Premise: the measurements in [01_findings.md](01_findings.md). Both local backends answer
-`POST /v1/messages`, and the switching point is the `env` block of `~/.claude/settings.json`.
+`POST /v1/messages`, and the switching point is the `env` block of a Claude Code settings file. Since
+card k45 (2026-12-16) that file is a session profile passed with `--settings`, and claude-switch
+writes neither `~/.claude/settings.json` nor `~/.claude.json`. The reasons and measurements are in
+[05_session_profile_switch.md](05_session_profile_switch.md).
 
 This document records the design as planned on 2026-11-15, and marks where the shipped code
 went a different way. Where the two disagree, the code is right and the note says so.
@@ -10,38 +13,35 @@ went a different way. Where the two disagree, the code is right and the note say
 
 | Goal | Realised as |
 | --- | --- |
-| A menu bar resident app whose icon shows which API Claude Code is on | `NSStatusItem` with the `switch.2` symbol and a coloured state dot |
+| A menu bar resident app whose icon shows the selected backend | `NSStatusItem` with the `switch.2` symbol and a coloured state dot |
 | One click between official, LM Studio, Strata | plus a fourth target added later: a user-declared endpoint |
 | No hand-typed ports, keys or model ids for the known backends | `Discovery.swift` probes live: `GET /v1/models` decides serving |
-| Always reversible | 20 backups, a restore submenu, `restore` in the CLI, no keychain change |
+| Always reversible | a selection changes only the app's own `config.json` and `profiles/`, so there is nothing to restore |
 
 Non-goals, still true: no proxy, no token accounting across providers, no Windows, no
 multi-user deployment, no Homebrew formula.
 
 ## 2.2 The unit of switching: a profile
 
-A profile is the set of `env` entries written for one backend.
+A profile is the settings file written for one backend, `<AppSupport>/profiles/claude/<kind>.json`
+(2.5). `official` has none: `claude-switch run` then starts `claude` without options.
 
-| Profile | Written env |
+| Profile | `env` |
 | --- | --- |
-| official | the eleven managed keys are removed (the keychain credential is then used) |
-| LM Studio | `ANTHROPIC_BASE_URL=http://127.0.0.1:<measured port>`, `ANTHROPIC_AUTH_TOKEN=lmstudio`, five model keys, `CLAUDE_CODE_ATTRIBUTION_HEADER=0` |
-| Strata | same shape, with `ANTHROPIC_AUTH_TOKEN` from `native-instances/*.json` |
-| custom | the address, key and model id you declared with `custom set` or the menu |
+| LM Studio | `ANTHROPIC_BASE_URL=http://127.0.0.1:<measured port>`, `ANTHROPIC_AUTH_TOKEN` the stored token or `lmstudio`, five model keys, `CLAUDE_CODE_ATTRIBUTION_HEADER=0` |
+| Strata | same shape, with the address and model id from `native-instances/*.json`; the key through `apiKeyHelper` |
+| custom | the address and model id you declared with `custom set` or the menu; the key through `apiKeyHelper` |
+| oMLX | [04_omlx_codex_local_cli.md](04_omlx_codex_local_cli.md) 4.3.6 |
+| console | five model keys; the key through `apiKeyHelper` (`keychain-key`) |
+| hybrid | no address and no key: the main session stays on the OAuth login, and `hybrid.mcp.json` (2.5.1) adds the Console MCP server |
 
 Plus the two context keys when a policy was derived: `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, and
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` only under `--hard`.
 
-The merge rule: every other `env` key and every other top-level key is left alone. The
-before/after shape from the original design still holds:
-
-| File position | Before a switch to Strata | After |
-| --- | --- | --- |
-| `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | `"1"` | `"1"` (untouched) |
-| `env.ANTHROPIC_BASE_URL` | absent | `http://127.0.0.1:18500` |
-| `env.ANTHROPIC_AUTH_TOKEN` | absent | the instance `api_key` |
-| `env.ANTHROPIC_MODEL` | absent | `iq3_s` |
-| top-level `hooks`, `model`, `permissions` | present | present |
+The merge rule is Claude Code's, not the app's: it merges the profile's `env` over the user's
+`settings.json` key by key. A managed key the profile leaves out would therefore keep the user's
+value, and a token of one backend would be sent to another backend's address. `sessionProfileEnv`
+writes every key of `MANAGED_KEYS` the backend does not use as `""`. Measured in 05 section 5.3.1.
 
 ## 2.3 Architecture as shipped
 
@@ -51,18 +51,18 @@ Fifteen Swift files, no third-party dependency, one SPM executable target.
 | --- | --- | --- |
 | entry point | `main.swift` | no arguments: run the AppKit app; any argument: run the CLI and exit with its code |
 | status item and menu | `UIApp.swift` | `NSStatusItem`, menu rebuild, the custom endpoint dialog, toggles, the oMLX items and their copy actions, autostart through `SMAppService` |
-| CLI | `CLI.swift` | twenty subcommands and `help`, `--json` output for the machine-readable ones, `backend-key` |
-| `local` command group | `LocalCLI.swift` | `local status`, `command`, `run`, `check`: argument parsing, JSON schema 1, exit codes, shell quoting |
-| engine | `Engine.swift` | `gatherStatus`, `globalSelection`, `backendKind`, `switchTo`, `policyFor`, `sessionCredential`, `writeSessionProfile`, `writeProfileFile`, `roundTrip`, `checkBackend` |
+| CLI | `CLI.swift` | nineteen subcommands and `help`, `--json` output for the machine-readable ones, `backend-key` |
+| `local` command group | `LocalCLI.swift` | `local status`, `command`, `run`, `check`, and the top-level `run`: argument parsing, JSON schema 1, exit codes, shell quoting |
+| engine | `Engine.swift` | `gatherStatus`, `globalSelection`, `selectedBackend`, `backendKind`, `selectBackend`, `policyFor`, `sessionCredential`, `writeSessionProfile`, `writeProfileFile`, `roundTrip`, `checkBackend` |
 | Codex profile | `CodexProfile.swift` | writes `$CODEX_HOME/ccswitch-omlx.config.toml`, which holds no key |
 | discovery | `Discovery.swift` | Strata instance JSON, LM Studio port probing and `lms` control, declared endpoint probing, oMLX `settings.json` and tier models |
 | HTTP | `HTTPKit.swift` | `GET /v1/models` with three auth styles, oMLX `/v1/models/status` and `/api/status`, `POST /v1/messages` probe, route probe, `meta.n_ctx` parsing |
-| settings editing | `SettingsEditor.swift` | `flock`, merge-only write, backup, atomic replace, read-back verify, rollback, restore |
+| global settings | `GlobalSettings.swift` | reads `settings.json` and `.claude.json`; recognises claude-switch's own helper and MCP entry; names what an earlier version left (`GlobalLeftovers`). Writes nothing |
 | policy | `Policy.swift` | engine log parsing into `Residency`, `derivePolicy`, warning set, what to publish |
 | watch | `Watch.swift` | status line, live session records, transcript tail scan |
 | Console MCP server | `MCPServer.swift` | the `stdio` MCP server of hybrid mode |
 | Claude Code sessions | `SessionAsk.swift` | `sessions`, `ask` (`cc-ask`), `install-cli`, finding the `claude` binary |
-| persistence | `Store.swift` | app config: selected model per backend, policy overrides, the declared endpoint, language |
+| persistence | `Store.swift` | app config: the selected backend, selected model per backend, policy overrides, the declared endpoint, language |
 | shared | `Core.swift` | managed key list, paths, atomic `jsonWrite`, process helpers, masking, the string table |
 
 Drift from the 2026-11-15 plan, which proposed `SwiftUI MenuBarExtra`: the shipped app uses
@@ -70,27 +70,10 @@ AppKit `NSStatusItem` with an `NSMenu` built in code. The menu needs disabled in
 rows, attributed titles for state suffixes, and per-item represented objects; that is cheaper
 in `NSMenu` than in `MenuBarExtra`. `main.swift` sets `setActivationPolicy(.accessory)`.
 
-## 2.4 Writing settings.json (as built)
+## 2.4 Writing settings.json (removed)
 
-Claude Code edits the same file, so the write path is `SettingsEditor.apply(set:remove:tag:)`:
-
-| Step | Code |
-| --- | --- |
-| 1 | `open(~/.claude/.ccswitch.lock)` then `flock(LOCK_EX)` |
-| 2 | `readDoc()`: an empty file is treated as `{}`, a file that fails to parse throws and nothing is written |
-| 3 | change only the `env` dictionary entries named by `set` and `remove` |
-| 4 | recheck the file's mtime; if it moved, sleep 0.3 s and retry, up to 3 attempts |
-| 5 | copy the current file to `~/Library/Application Support/ClaudeAPISwitch/backups/<timestamp>-<tag>.json`, keeping the 20 newest |
-| 6 | `jsonWrite`: `mkstemp` a `<path>.ccswitch.XXXXXX` file (created `0600`) in the same directory, set the mode `settings.json` had before (`0600` if it is new), write, `fsync`, then `rename(2)` |
-| 7 | re-read and check every key that must be present and every key that must be gone; on mismatch write the backup's bytes over the file, with the same mode, and throw |
-
-Two drift notes:
-
-| Planned | Shipped | Why |
-| --- | --- | --- |
-| Backups in `~/.claude/backups`, five kept | `~/Library/Application Support/ClaudeAPISwitch/backups`, 20 kept | the app's own directory survives a Claude Code reset, and five was too few to walk back a bad afternoon |
-| Key-by-key textual edit to preserve byte order | JSON round trip with `.sortedKeys`, `env` merged | simpler and provably merge-only at the key level. Key order in `settings.json` can change; contents cannot. This is a real, disclosed difference |
-| Menu text: "최근 5회" | the restore submenu lists the 10 newest | one line of code, more history in reach |
+Card k45 removed the write path to both global files; see
+[05_session_profile_switch.md](05_session_profile_switch.md).
 
 ## 2.5 Session-scoped launching
 
@@ -98,12 +81,18 @@ Two drift notes:
 
 - The app writes `<AppSupport>/profiles/claude/<kind>.json`, a complete settings file for that
   session (`<AppSupport>` is the folder that holds `config.json`, see 2.5.1).
-- The menu copies the command (`Copy new-session command`), and the CLI prints it.
-- Global switching and session scope stay independent: global can stay official while one
-  terminal runs the local model.
-- The profile carries the endpoint key, so it is written `0600`.
-- `claude --settings` replaces rather than merges the `env` block for that session; the file is
-  therefore self-contained.
+- A switch (`selectBackend`) checks that the backend answers, writes its profile and stores
+  `selected` in `config.json`. A refused switch leaves the selection as it was.
+- `claude-switch run [<kind>] [-- claude args]` writes the profile again and replaces itself with
+  `claude --settings <profile>`. For `hybrid` it puts `--mcp-config <file>` before `--settings`,
+  because `--mcp-config` takes every following word up to the next option as a file name. A backend
+  that does not answer is an error; `official` is never started in its place.
+- The menu copies the command (`Copy new-session command`), and `profile <kind>` prints it.
+- `status` reports `selected` (what `run` starts) and `current` (what `claude` without options
+  uses, read from the global files) separately.
+- The profile is written `0600`: it can hold an LM Studio token the user stored.
+- Claude Code merges the `env` of `--settings` over the global one key by key (2.2), and uses only
+  the last `--settings` of a command line, so `run` refuses a second one.
 
 ### 2.5.1 Where claude-switch writes profile and connection files
 
@@ -115,8 +104,7 @@ location claude-switch chooses goes under `<AppSupport>/profiles/<tool>/`.
 - `<tool>` is the `SessionTool` raw value (`claude`, `codex`). The code builds the path in one
   place, `Paths.profileDir(_:)` in `Core.swift`.
 - The exception is a file whose location another tool fixes. Those stay where that tool reads them:
-  `~/.claude/settings.json` (global switching), `~/.claude.json` (the `hybrid` MCP entry), and the
-  Codex profile `$CODEX_HOME/ccswitch-<kind>.config.toml`, because codex-cli 0.177.4 takes `-p` as
+  the Codex profile `$CODEX_HOME/ccswitch-<kind>.config.toml`, because codex-cli 0.177.4 takes `-p` as
   a plain name only and refuses a path (`invalid --profile value ...; pass a plain name such as
   work`, exit code 2).
 - `~/.claude/profiles/` belongs to the user. claude-switch neither reads, writes, migrates nor
@@ -126,7 +114,7 @@ location claude-switch chooses goes under `<AppSupport>/profiles/<tool>/`.
 
 | File | Path | Written by |
 | --- | --- | --- |
-| Claude Code session profile | `<AppSupport>/profiles/claude/<kind>.json` | `writeProfileFile` (`profile <kind>`, `local command`, `local run`, menu copy items) |
+| Claude Code session profile | `<AppSupport>/profiles/claude/<kind>.json` | `writeProfileFile` (`switch`, `run`, `profile <kind>`, `local command`, `local run`, menu copy items) |
 | `hybrid` MCP config | `<AppSupport>/profiles/claude/hybrid.mcp.json` | `writeProfileFile` |
 | `ask` console profile | `<AppSupport>/profiles/claude/console-ask.json` | `ensureFastConsoleProfile` |
 | Codex profile | `$CODEX_HOME/ccswitch-<kind>.config.toml` | `writeCodexProfile` |
@@ -147,7 +135,7 @@ replacing a tighter user window. It publishes nothing when `autoCompactEnabled` 
 `--window auto` was asked for, and it says which in `windowReason`.
 
 The surface: `policy` in the CLI, the Context submenu, the `autoCompactWindow` in a session
-profile, the two env keys in a global switch, and `statusline` for the in-session warning.
+profile, the two env keys next to it, and `statusline` for the in-session warning.
 The full derivation and the honest-refusal table are in the README; the numbers behind them are
 in [01_findings.md](01_findings.md) section 6.
 
@@ -167,15 +155,17 @@ in [01_findings.md](01_findings.md) section 6.
 | --- | --- |
 | 2026-11-15 | Swift, SPM, macOS 13+. Global `settings.json` and session profiles both. Server auto-start and manual toggle both. Model chosen from the detected `/v1/models` list |
 | 2026-11-18 | Publish under MIT. Add the custom endpoint rather than publish a switcher that only knows two private products. Ship the `.app` through GitHub Actions instead of committing a binary. Keep the bundle identifier `com.uhd.claudeapiswitch` |
+| 2026-12-16 | Write no global file of Claude Code. Select a backend in `config.json` and start it with `claude-switch run`; name what earlier versions left and let the user remove it; document IDE and Desktop setup in the README instead of adding code for them. Replaces the global switch of 2026-11-15 |
 
 ## 2.9 Risks and their handling
 
 | Risk | Handling |
 | --- | --- |
-| Concurrent writes to `settings.json` lose someone's change | lock, mtime recheck, backup, atomic replace, verify, rollback |
+| The app damages `settings.json` or `.claude.json` | it has no function that writes either; `tests/probe_global_files_untouched.sh` compares both files |
+| Items an earlier version left still decide where plain `claude` sends requests | `status`, the menu and `switch official` say so (05 section 5.6) |
 | A stored port differs from the listening port | probe live, treat the stored value as a hint |
-| `ANTHROPIC_API_KEY` left behind wins precedence | remove-only management of that key on every switch |
-| The new environment reaches only new processes | stated in the menu header and in the switch result |
+| A leftover `ANTHROPIC_API_KEY` is sent to a local backend | the profile writes it as `""` |
+| `claude` started without the profile does not follow the selection | stated in the menu header and in the first switch result; README table "Programs that start `claude`" |
 | A local engine's log format is private | parse only what is there, warn when a number is missing, never estimate a number |
 | The app is itself running while pointed at a local engine | the app makes no Claude API calls of its own, so switching cannot break the app |
 | Detection formats change with an app update | documented in "Known limitations"; a format change produces an explicit "not detected", not a wrong endpoint |

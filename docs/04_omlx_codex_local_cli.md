@@ -3,6 +3,10 @@
 Status: design decided on 2026-12-14 (card k15) and implemented the same day by the cards of
 section 4.8 (k18 to k24 and k26). This document was updated afterwards to what was built.
 Section 4.9 records the five decisions.
+Card k45 (2026-12-16) removed the global switch: `switch omlx` selects the backend that
+`claude-switch run` starts, and no command writes `~/.claude/settings.json`
+([05_session_profile_switch.md](05_session_profile_switch.md)). Sections 4.1 to 4.7 are updated to
+that; 4.8 and 4.9 are the record of 2026-12-14.
 
 Request (2026-12-14): apply the two oMLX integrations (Claude Code and Codex) to claude-switch,
 and give external programs a CLI that reports which local AI backends can be used and returns
@@ -150,20 +154,18 @@ The key is read at the moment it is needed and is written nowhere by claude-swit
   (`claude-switch profile <kind>`, `claude-switch profile omlx --tool codex`,
   `claude-switch switch <kind>`). Keeping the old form for `omlx` would leave two ways of handling
   the key (decision Q3 rejected that), and oMLX's connect address is not always 127.0.0.1: it is
-  the first address of `server.host`. Profiles, Codex profiles and a `settings.json` written by an
-  older claude-switch therefore send no key until one of those commands is run.
-- `sessionCredential` in `Engine.swift` builds the helper for the session profile, the global
-  switch, the Codex profile and `local command`'s `secret.helper` from the same base URL that is
-  written next to it.
-- `isManagedApiKeyHelper` in `SettingsEditor.swift` matched only the string `keychain-key` before
-  card C2. It matches both helper subcommands, `backend-key` with and without `--for`, so the rule
-  added in k13 (the user's own `apiKeyHelper` is saved in `Store` while claude-switch owns that
-  key, and put back afterwards) covers `omlx` too, and an old-form helper is not saved as the
-  user's own.
+  the first address of `server.host`. Profiles and Codex profiles written by an older
+  claude-switch therefore send no key until one of those commands is run. A helper an older version
+  left in `~/.claude/settings.json` stays there and is shown by `status` (docs/05 5.6).
+- `sessionCredential` in `Engine.swift` builds the helper for the session profile, the Codex
+  profile and `local command`'s `secret.helper` from the same base URL that is written next to it.
+- `isManagedApiKeyHelper` in `GlobalSettings.swift` matches both helper subcommands, `backend-key`
+  with and without `--for`. `status` uses it to tell a helper an older claude-switch left in
+  `~/.claude/settings.json` from the user's own.
 
 `ANTHROPIC_AUTH_TOKEN` has precedence over `apiKeyHelper`, and Claude Code merges the `env`
 of a `--settings` file over `~/.claude/settings.json` key by key, so a token the global settings
-hold for another backend (after `switch strata`) would be sent by a session started with the
+hold for another backend would be sent by a session started with the
 `omlx` profile. The session profile therefore writes every `MANAGED_KEYS` key it does not set as
 `""` (card k26); for `omlx` those are `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. Claude Code 2.1.346 treated `""` as absent and hid the global
@@ -217,27 +219,22 @@ dropped, and the existing `policy.noresidency` warning is shown.
 
 ### 4.3.6 Settings the launcher applies
 
-| `omlx-cli launch claude` | Session profile (`<AppSupport>/profiles/claude/omlx.json` (docs/02 2.5.1)) | Global `switch omlx` | Reason |
-| --- | --- | --- | --- |
-| `ANTHROPIC_BASE_URL` | env | env | |
-| `ANTHROPIC_AUTH_TOKEN` = key | `""`; `apiKeyHelper` | removed; `apiKeyHelper` | 4.3.3 |
-| `ANTHROPIC_API_KEY` = `""` | `""` | removed (existing rule) | the helper supplies the key |
-| `ANTHROPIC_MODEL`, three tier variables | env | env | 4.3.2 |
-| `CLAUDE_CODE_SUBAGENT_MODEL` = haiku tier | not written | not written | k12 decision 2: subagents follow the session's model. With today's tiers the haiku model equals the sonnet model, so the value would change nothing now |
-| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | env | env | 4.3.4 |
-| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `autoCompactWindow` setting, or env under `--hard` | env under `--hard` only | existing policy rule (`policyEnv`, `policySettings`) |
-| `CLAUDE_CODE_ATTRIBUTION_HEADER=0` | env | env | already written for every local kind |
-| `CLAUDE_CODE_AUTO_MODE_SERVER=0` | env | not written | not in `MANAGED_KEYS` |
-| `API_TIMEOUT_MS=3000000` | env | not written | not in `MANAGED_KEYS`; removing it on the way back to `official` would delete a value the user may have set |
-| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | not written | not written | it turns off cross-session messaging (`ListAgents`, `SendMessage`), which the kanban sessions on this Mac use. The launcher's own `--cross-session` flag leaves it unset for the same reason |
-| `DISABLE_AUTOUPDATER`, `DISABLE_ERROR_REPORTING`, `DISABLE_FEEDBACK_COMMAND`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` (launcher, `--cross-session` only) | not written | not written | they do not concern the backend; the user's own settings decide |
-| `--disallowedTools LSP` | `permissions.deny: ["LSP"]` | not written | the launcher's reason holds: an LSP tool schema added mid-session changes the system region of the prompt and forces a full re-prefill |
-| `--settings {"useAutoModeDuringPlan":false}` | `useAutoModeDuringPlan: false` | not written | local prefill can exceed the plan classifier's deadline |
-
-The global switch writes `env` keys of `MANAGED_KEYS` and the managed `apiKeyHelper`, and nothing
-else, because `SettingsEditor.apply` is merge-only over those. Top-level keys (`permissions`,
-`useAutoModeDuringPlan`) stay out of its reach. `switch omlx` prints one line saying that the
-session profile carries the remaining settings.
+| `omlx-cli launch claude` | Session profile (`<AppSupport>/profiles/claude/omlx.json` (docs/02 2.5.1)) | Reason |
+| --- | --- | --- |
+| `ANTHROPIC_BASE_URL` | env | |
+| `ANTHROPIC_AUTH_TOKEN` = key | `""`; `apiKeyHelper` | 4.3.3 |
+| `ANTHROPIC_API_KEY` = `""` | `""` | the helper supplies the key |
+| `ANTHROPIC_MODEL`, three tier variables | env | 4.3.2 |
+| `CLAUDE_CODE_SUBAGENT_MODEL` = haiku tier | not written | k12 decision 2: subagents follow the session's model. With today's tiers the haiku model equals the sonnet model, so the value would change nothing now |
+| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | env | 4.3.4 |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `autoCompactWindow` setting, or env under `--hard` | existing policy rule (`policyEnv`, `policySettings`) |
+| `CLAUDE_CODE_ATTRIBUTION_HEADER=0` | env | already written for every local kind |
+| `CLAUDE_CODE_AUTO_MODE_SERVER=0` | env | not in `MANAGED_KEYS` |
+| `API_TIMEOUT_MS=3000000` | env | not in `MANAGED_KEYS`: the other kinds' profiles leave the user's value alone |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | not written | it turns off cross-session messaging (`ListAgents`, `SendMessage`), which the kanban sessions on this Mac use. The launcher's own `--cross-session` flag leaves it unset for the same reason |
+| `DISABLE_AUTOUPDATER`, `DISABLE_ERROR_REPORTING`, `DISABLE_FEEDBACK_COMMAND`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` (launcher, `--cross-session` only) | not written | they do not concern the backend; the user's own settings decide |
+| `--disallowedTools LSP` | `permissions.deny: ["LSP"]` | the launcher's reason holds: an LSP tool schema added mid-session changes the system region of the prompt and forces a full re-prefill |
+| `--settings {"useAutoModeDuringPlan":false}` | `useAutoModeDuringPlan: false` | local prefill can exceed the plan classifier's deadline |
 
 Card k19 confirmed that `permissions.deny: ["LSP"]` in a `--settings` file removes the LSP tool
 as `--disallowedTools LSP` does: without a deny rule the session had 24 tools with `LSP` among
@@ -291,22 +288,23 @@ in 4.3.5 from that day's readings.
 }
 ```
 
-### 4.3.7 Global switch and session profile
+### 4.3.7 Selection and session profile
 
-| | Global switch (`switch omlx`) | Session profile (`profile omlx`, `local command omlx`) |
+| | `switch omlx` | `profile omlx`, `local command omlx` |
 | --- | --- | --- |
-| Written file | `~/.claude/settings.json` | `<AppSupport>/profiles/claude/omlx.json` (docs/02 2.5.1) |
-| Applies to | every Claude Code session started afterwards, including background sessions | the one session started with `claude --settings <file>` |
-| Launcher settings of 4.3.6 | the `MANAGED_KEYS` subset | all of them |
-| Undo | `switch official`, or `restore` | delete the file |
+| Written files | `<AppSupport>/profiles/claude/omlx.json` (docs/02 2.5.1) and `selected` in `<AppSupport>/config.json` | the profile only |
+| Applies to | sessions started afterwards with `claude-switch run` | the one session started with `claude --settings <file>` |
+| Tiers | read from oMLX; `--model` is refused, because no tier is stored (Q1) | read from oMLX, or the flags of this call |
+| Undo | `switch official` | delete the file |
 
-The session profile is the form the `local` commands use, and the form to prefer for a local
-model: the global switch also moves the sessions that other tools start on this Mac.
+`claude-switch run omlx` starts a session without changing the selection, and
+`claude-switch run omlx -- --model <id>` passes a model to that session. Plain `claude` and the
+sessions that other tools start on this Mac are not moved by either column.
 
 `backendKind(env:managedApiKeyHelper:managedMcpServer:discovered:)` in `Engine.swift` recognises
-the global state `omlx` by `ANTHROPIC_BASE_URL` equal to the oMLX base, and `gatherStatus` and
-`statusline` both call it. That comparison is placed before the "managed `apiKeyHelper` means
-`console`" branch, because `omlx` now carries a managed helper too.
+the backend of plain `claude`, read from the global files, as `omlx` by `ANTHROPIC_BASE_URL` equal
+to the oMLX base; `globalSelection` and `statusline` both call it. That comparison is placed before
+the "managed `apiKeyHelper` means `console`" branch, because `omlx` carries a managed helper too.
 
 ### 4.3.8 The k12 decisions, restated
 
@@ -317,7 +315,7 @@ the global state `omlx` by `ANTHROPIC_BASE_URL` equal to the oMLX base, and `gat
 | 3. Where the key is read | `~/.omlx/settings.json` at use, through `apiKeyHelper` | same, through `backend-key omlx` | no |
 | 4. Where the window is read | `/v1/models/status` `max_context_window`, minimum over tiers | same | no |
 | 5. `Residency` inputs | HTTP endpoints; bytes per token from the log | same | no. The memory sentence of k12 is corrected: the ceiling is not fixed (4.2) |
-| 6. LSP deny, `useAutoModeDuringPlan`, `NONESSENTIAL_TRAFFIC` | copy the first two, not the third | same, in the session profile only | narrowed: the global switch writes neither (4.3.6) |
+| 6. LSP deny, `useAutoModeDuringPlan`, `NONESSENTIAL_TRAFFIC` | copy the first two, not the third | same, in the session profile only | no |
 | 7. Aliases or real ids | real ids | real ids | no |
 | 8. Strata together with oMLX | user lowers oMLX's ceiling by hand | not decided here. `local status` reports both backends and the live ceiling, so the state is visible | - |
 | 9. Model downloads | user decision | out of scope | - |
@@ -417,7 +415,7 @@ Decided (Q2): four subcommands under one word, `local`.
 | Existing command | Kept as | Relation to the group |
 | --- | --- | --- |
 | `sessions [--all] [--json]` | unchanged. It lists Claude Code session ids for `cc-ask -s` | none. The group has no subcommand named `sessions` |
-| `status [--json]` | unchanged output, plus the `omlx` entry | `local status` is a separate report with a versioned schema. Both call `globalSelection` and the `discover*` functions; `local status` does not call `gatherStatus`, so it sends no Console request and looks up no Keychain item |
+| `status [--json]` | the `omlx` entry; since card k45 also `selected` and `leftovers` | `local status` is a separate report with a versioned schema. Both call `globalSelection` and the `discover*` functions; `local status` does not call `gatherStatus`, so it sends no Console request and looks up no Keychain item |
 | `models <kind>` | unchanged, accepts `omlx` | `local status --kind <kind>` holds the same list in JSON |
 | `check <kind>` | unchanged output | calls the function behind `local check --tool api` |
 | `profile <kind>` | unchanged output | calls the function behind `local command --tool claude`. One implementation, two front ends |
@@ -450,6 +448,7 @@ are emitted):
   "claude_switch": {
     "exe": "/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch"
   },
+  "selected": { "kind": "official", "base": null, "model": null },
   "global": { "kind": "official", "base": null, "model": null },
   "tools": {
     "claude": { "installed": true, "path": "/opt/homebrew/bin/claude", "version": "2.1.346" },
@@ -574,6 +573,9 @@ are emitted):
 | `apis.anthropic_messages` | `POST /v1/messages` with an empty JSON body: 400 or 422 means the route exists, 404 or 405 means it does not | same probe, only while serving |
 | `apis.openai_responses` | `POST /v1/responses` with an empty JSON body, same reading | same probe, only while serving |
 
+`selected` is the backend `claude-switch run` starts (added by card k45). `global` is the backend of
+`claude` without options, read from the global files.
+
 The empty-body probe loads no model and generates nothing. `custom` appears only when an
 endpoint is declared.
 
@@ -661,7 +663,7 @@ profile comes from:
 | `strata` or `custom` without a key | `null`; the profile holds a placeholder token that is the kind's name, not a key | `false` |
 | `lmstudio` with a token the user stored | `env ANTHROPIC_AUTH_TOKEN`, resolved at write time | `true` |
 
-An LM Studio token the user stored is still written into the profile and into the global settings.
+An LM Studio token the user stored is still written into the profile.
 Moving it to `backend-key` is remaining work.
 
 ### 4.5.4 `local run`
@@ -678,8 +680,8 @@ session is interactive. With `-p PROMPT` it runs `claude -p PROMPT` or `codex ex
 `--stdin` the tool reads the prompt from stdin.
 
 It starts no server and no application. When the backend is not serving it exits 69, and a
-`--cwd` it cannot enter exits 64. (The global
-`switch` keeps its `--no-autostart` behaviour; an agent calling `local run` gets no window opened
+`--cwd` it cannot enter exits 64. (`switch`
+keeps its `--no-autostart` behaviour, and `claude-switch run` starts no server either; an agent calling `local run` gets no window opened
 on the user's screen.)
 
 claude-switch offers both forms (Q5): `local command` prints the command and `local run` starts it.
@@ -794,7 +796,7 @@ claude-switch local run omlx --tool claude -p "Summarise README.md" -- --output-
 | `oMLX` under "Local Engines" | `(serving)` or `(stopped)` text, as for Strata and LM Studio |
 | Tier lines (Opus, Sonnet, Haiku) | shown, not editable: the values are oMLX's (Q1) |
 | Note lines | one line per discovery note (4.3.1) |
-| Switch | global `switch omlx` |
+| Switch | `switch omlx`: selects the backend for `claude-switch run` |
 | Copy new-session command (Claude Code) | the line of `localCommandShell`, which is the `shell` line of `local command omlx --tool claude`; disabled while oMLX is not serving; on failure the clipboard is unchanged and the result line shows the reason |
 | Copy new-session command (Codex) | the same with `--tool codex`; also disabled when `codex` is not on `PATH` |
 | Menu bar icon | the state dot is teal for `omlx` |
@@ -811,6 +813,9 @@ claude-switch local run omlx --tool claude -p "Summarise README.md" -- --output-
 | the Mac Studio screen is the user's own | no `local` subcommand opens an application. The menu is exercised on the Mac mini or a test VM (card C7) |
 
 ## 4.8 Implementation cards
+
+Record of 2026-12-14. `SettingsEditor.swift` and the global switch named here were removed by card
+k45; the read-only part of that file is now `GlobalSettings.swift`.
 
 No unit tests are written. Each card is confirmed by running the built binary, and each check is
 broken once on purpose to see it fail. Builds go to a local folder through `CCSWITCH_BUILD_DIR`.

@@ -3,14 +3,12 @@ import Foundation
 struct SwitchResult {
     var ok: Bool
     var message: String
-    var backup: String? = nil
 }
 
 // MARK: - status
 
 func gatherStatus() -> StatusInfo {
     let cfg = Store.load()
-    let ed = SettingsEditor()
 
     var st = StatusInfo()
     let lm = discoverLMStudio(cfg: cfg)
@@ -30,24 +28,38 @@ func gatherStatus() -> StatusInfo {
     let hyb = discoverHybrid(cfg: cfg, consoleBackend: con)
     st.backends = [official, con, hyb, lm, str, omx, cus]
 
-    let g = globalSelection(cfg: cfg, editor: ed, discovered: [omx, str, lm])
-    st.currentKind = g.kind
-    st.currentModel = g.model
-    st.currentBase = g.base
+    st.selected = selectedBackend(cfg: cfg, discovered: st.backends)
+    st.current = globalSelection(cfg: cfg, discovered: [omx, str, lm])
+    st.leftovers = GlobalSettings.leftovers()
     return st
 }
 
-/// The backend, model and base URL that ~/.claude/settings.json selects for every session.
+/// The model id stored for `kind`; hybrid falls back to the console one.
+private func storedModel(_ kind: BackendKind, cfg: StoreConfig) -> String? {
+    let own = cfg.modelFor?[kind.rawValue]
+    return kind == .hybrid ? own ?? cfg.modelFor?["console"] : own
+}
+
+/// The backend `claude-switch run` starts: the kind stored by `selectBackend`, with the model and
+/// base URL of its entry in `discovered` (nil for a kind the caller did not discover).
+/// `gatherStatus` and `local status` both call it.
+func selectedBackend(cfg: StoreConfig, discovered: [Backend]) -> BackendSelection {
+    let kind = cfg.selectedKind
+    let b = discovered.first { $0.kind == kind }
+    return BackendSelection(kind: kind, model: storedModel(kind, cfg: cfg) ?? b?.model, base: b?.base)
+}
+
+/// The backend, model and base URL that `claude` without options uses, from the global
+/// settings.json and .claude.json: what the user wrote there, or what an older claude-switch left.
 /// `gatherStatus` and `local status` both call it; `discovered` are the backends the caller
 /// already discovered (`backendKind`). Reads local files only: no request is sent.
-func globalSelection(cfg: StoreConfig, editor ed: SettingsEditor,
-                     discovered: [Backend]) -> (kind: BackendKind, model: String?, base: String?) {
-    let env = ed.currentEnv()
-    let kind = backendKind(env: env, managedApiKeyHelper: ed.currentHasManagedApiKeyHelper(),
-                           managedMcpServer: ed.currentHasManagedMcpServer(),
+func globalSelection(cfg: StoreConfig, discovered: [Backend]) -> BackendSelection {
+    let env = GlobalSettings.currentEnv()
+    let kind = backendKind(env: env, managedApiKeyHelper: GlobalSettings.currentHasManagedApiKeyHelper(),
+                           managedMcpServer: GlobalSettings.currentHasManagedMcpServer(),
                            discovered: discovered)
-    let model = kind == .hybrid ? (cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]) : env[ENV_MODEL]
-    return (kind, model, env[ENV_BASE])
+    let model = kind == .hybrid ? storedModel(kind, cfg: cfg) : env[ENV_MODEL]
+    return BackendSelection(kind: kind, model: model, base: env[ENV_BASE])
 }
 
 /// The kind named by Claude Code settings: `env` is an env block (the `env` of settings.json
@@ -139,8 +151,8 @@ struct SessionCredential {
     var apiKeyHelper: String? { helper.map(apiKeyHelperLine) }
 }
 
-/// The one place that decides a session's credential, for the session profile, the global
-/// switch and the Codex profile. `endpoint` is the base URL the session sends requests to, as
+/// The one place that decides a session's credential, for the session profile and the Codex
+/// profile. `endpoint` is the base URL the session sends requests to, as
 /// written next to the helper (`ANTHROPIC_BASE_URL`, Codex's `base_url`); `discoveredToken` is
 /// the key the backend's discovery used (`Backend.token`).
 /// - console: the managed helper `keychain-key` (`endpoint` is not passed to it).
@@ -153,8 +165,8 @@ struct SessionCredential {
 /// - lmstudio: its discovered token, the placeholder unless the user stored one.
 /// - official, hybrid: neither (subscription login).
 /// A session profile writes a nil helper as "": a profile without the key inherits the global
-/// apiKeyHelper (after `switch console` that sends the Console key to the session's server, and
-/// a hybrid session pays with it instead of the subscription). Card k26 ran Claude Code 2.1.346:
+/// apiKeyHelper (one an older claude-switch left there would send the Console key to the session's
+/// server, and a hybrid session would pay with it instead of the subscription). Card k26 ran Claude Code 2.1.346:
 /// "" sent no x-api-key, the same as no helper anywhere.
 func sessionCredential(_ kind: BackendKind, endpoint: String, discoveredToken: String?) -> SessionCredential {
     let hasKey = discoveredToken?.isEmpty == false
@@ -222,7 +234,7 @@ func selfExe() -> String {
 }
 
 /// argv of the Console key helper `keychain-key` (macOS Keychain). `sessionCredential` gives it
-/// to console sessions; `switch console` and `ask`'s profile write it too.
+/// to console sessions; `ask`'s profile writes it too.
 func consoleKeyHelper() -> [String] {
     [selfExe(), MANAGED_KEY_HELPER_ARG]
 }
@@ -262,8 +274,8 @@ struct BackendKeyRefusal: Error {
 private func rewriteCommands(_ kind: BackendKind) -> String {
     var cmds = ["claude-switch profile \(kind.rawValue)"]
     if codexOffered(kind) == nil { cmds.append("claude-switch profile \(kind.rawValue) --tool codex") }
-    cmds.append("claude-switch switch \(kind.rawValue)")
-    return cmds.joined(separator: " | ")
+    cmds.append("claude-switch run \(kind.rawValue)")
+    return cmds.joined(separator: " | ") + " (if settings.json holds this helper, claude-switch status shows how to remove it)"
 }
 
 /// Key printed by `backend-key <kind> --for <endpoint>`. Each source is a local file, read at
@@ -337,7 +349,7 @@ func modelWindow(_ b: Backend, _ model: String?, tierModels: [String] = []) -> I
 /// The user's own compaction settings, as Claude Code would apply them.
 /// The profile never raises these; it only pins a smaller window, and says so.
 func userCompact(model: String?) -> (window: Int?, enabled: Bool) {
-    let doc = (try? SettingsEditor().readDoc()) ?? [:]
+    let doc = GlobalSettings.readDoc()
     let enabled = (doc["autoCompactEnabled"] as? Bool) ?? true
     var w: Int? = nil
     if let v = doc["autoCompactWindow"] as? Int { w = v }
@@ -352,7 +364,7 @@ func userCompact(model: String?) -> (window: Int?, enabled: Bool) {
 
 /// The user's own status line, so our warning can be appended instead of replacing it.
 func userStatusLineCommand() -> String? {
-    let doc = (try? SettingsEditor().readDoc()) ?? [:]
+    let doc = GlobalSettings.readDoc()
     guard let sl = doc["statusLine"] as? [String: Any],
           (sl["type"] as? String) == "command",
           let cmd = sl["command"] as? String, !cmd.isEmpty else { return nil }
@@ -403,237 +415,119 @@ private func omlxPolicy(_ b: Backend, settings s: OMLXSettings?, model: String?,
     return p
 }
 
-// MARK: - switching
+// MARK: - selecting a backend
 
-func switchTo(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true) -> SwitchResult {
-    let ed = SettingsEditor()
-    let cfg = Store.load()
-    logEvent("switch.start", ["to": kind.rawValue, "model": model ?? ""])
-
+/// Starts the server of a kind claude-switch can start and waits until it answers. False for
+/// every other kind (a declared endpoint and oMLX are started by the user) and on a timeout.
+private func startServer(_ kind: BackendKind) -> Bool {
     switch kind {
-    case .official:
-        do {
-            let b = try ed.apply(set: [:], remove: MANAGED_KEYS,
-                                 clearManagedApiKeyHelper: true, tag: "to-official")
-            try ed.setManagedMcpServer(enabled: false, command: selfExe())
-            logEvent("switch.ok", ["to": "official", "backup": b ?? ""])
-            return SwitchResult(ok: true,
-                message: T("switch.ok") + " → " + T("menu.official"), backup: b)
-        } catch let e as SettingsFailure {
-            logEvent("switch.fail", ["to": "official", "error": e.message])
-            return SwitchResult(ok: false, message: e.message)
-        } catch {
-            logEvent("switch.fail", ["to": "official", "error": "\(error)"])
-            return SwitchResult(ok: false, message: "\(error)")
-        }
-
-    case .console:
-        let b = discoverConsole(cfg: cfg, forceRefresh: true)
-        guard b.present else {
-            let msg = T("note.console.nokey")
-            logEvent("switch.fail", ["to": "console", "error": msg])
-            return SwitchResult(ok: false, message: msg)
-        }
-        guard b.serving else {
-            let msg = T("note.console.down")
-            logEvent("switch.fail", ["to": "console", "error": msg])
-            return SwitchResult(ok: false, message: msg)
-        }
-        let sel: String?
-        if let m = model {
-            if m == "auto" || m == "default" || m.isEmpty {
-                Store.setModel(kind: "console", model: nil)
-                sel = nil
-            } else {
-                Store.setModel(kind: "console", model: m)
-                sel = m
-            }
-        } else {
-            sel = cfg.modelFor?["console"]
-        }
-        var set: [String: String] = [:]
-        if let m = sel, !m.isEmpty { set[ENV_MODEL] = m }
-        if let cb = Paths.consoleBaseOverride, !cb.isEmpty {
-            set[ENV_BASE] = cb.hasSuffix("/") ? String(cb.dropLast()) : cb
-        }
-        let rem = MANAGED_KEYS.filter { set[$0] == nil }
-        do {
-            let bk = try ed.apply(set: set, remove: rem,
-                                  setApiKeyHelper: apiKeyHelperLine(consoleKeyHelper()),
-                                  tag: "to-console")
-            try ed.setManagedMcpServer(enabled: false, command: selfExe())
-            logEvent("switch.ok", ["to": "console", "model": sel ?? "auto",
-                                   "key": b.token ?? "", "backup": bk ?? ""])
-            return SwitchResult(ok: true,
-                message: T("switch.ok") + " → \(b.title) · \(sel ?? "auto")", backup: bk)
-        } catch let e as SettingsFailure {
-            logEvent("switch.fail", ["to": "console", "error": e.message])
-            return SwitchResult(ok: false, message: e.message)
-        } catch {
-            logEvent("switch.fail", ["to": "console", "error": "\(error)"])
-            return SwitchResult(ok: false, message: "\(error)")
-        }
-
-    case .hybrid:
-        let b = discoverConsole(cfg: cfg, forceRefresh: true)
-        guard b.present else {
-            let msg = T("note.console.nokey")
-            logEvent("switch.fail", ["to": "hybrid", "error": msg])
-            return SwitchResult(ok: false, message: msg)
-        }
-        guard b.serving else {
-            let msg = T("note.console.down")
-            logEvent("switch.fail", ["to": "hybrid", "error": msg])
-            return SwitchResult(ok: false, message: msg)
-        }
-        let sel: String?
-        if let m = model {
-            if m == "auto" || m == "default" || m.isEmpty {
-                Store.setModel(kind: "hybrid", model: nil)
-                sel = Store.load().modelFor?["console"]
-            } else {
-                Store.setModel(kind: "hybrid", model: m)
-                sel = m
-            }
-        } else {
-            sel = cfg.modelFor?["hybrid"] ?? cfg.modelFor?["console"]
-        }
-        do {
-            let bk = try ed.apply(set: [:], remove: MANAGED_KEYS,
-                                  clearManagedApiKeyHelper: true, tag: "to-hybrid")
-            try ed.setManagedMcpServer(enabled: true, command: selfExe(), extraEnv: mcpExtraEnv())
-            logEvent("switch.ok", ["to": "hybrid", "model": sel ?? "auto",
-                                   "key": b.token ?? "", "backup": bk ?? ""])
-            return SwitchResult(ok: true,
-                message: T("switch.ok") + " → \(T("menu.hybrid")) · \(sel ?? "auto")", backup: bk)
-        } catch let e as SettingsFailure {
-            logEvent("switch.fail", ["to": "hybrid", "error": e.message])
-            return SwitchResult(ok: false, message: e.message)
-        } catch {
-            logEvent("switch.fail", ["to": "hybrid", "error": "\(error)"])
-            return SwitchResult(ok: false, message: "\(error)")
-        }
-
-    case .lmstudio, .strata, .custom:
-        var b = backendFor(kind) ?? Backend(kind: kind, title: "?")
-        // A declared endpoint has nothing we can start: the user starts that server.
-        if !b.serving && autoStart, kind != .custom {
-            if kind == .lmstudio {
-                if startLMStudioServer() { b = discoverLMStudio(cfg: cfg) }
-            } else {
-                if launchStrataApp(), let bb = waitForStrataServing(timeout: 30) { b = bb }
-            }
-        }
-        guard b.serving, let base = b.base else {
-            var msg = T("note.custom.down")
-            if kind == .lmstudio { msg = T("note.lm.startfail") }
-            else if kind == .strata { msg = T("note.strata.down") }
-            logEvent("switch.fail", ["to": kind.rawValue, "error": msg])
-            return SwitchResult(ok: false, message: msg)
-        }
-        let sel = model ?? cfg.modelFor?[kind.rawValue] ?? b.model
-        var note = ""
-        if let mid = sel, let m = b.models.first(where: { $0.id == mid }), let ctx = m.ctx, ctx < 25000 {
-            note = "  ⚠ ctx \(ctx) < 25k"
-        }
-        let pol = policyFor(kind, model: sel)
-        let cred = sessionCredential(kind, endpoint: base, discoveredToken: b.token)
-        do {
-            var set = envSet(base: base, token: cred.token, model: sel)
-            for (k, v) in policyEnv(pol) { set[k] = v }
-            // A token another backend left in settings.json is removed when this kind writes
-            // none: it would take precedence over the managed helper (docs/04 4.3.3).
-            let rem = set[ENV_TOKEN] == nil ? [ENV_APIKEY, ENV_TOKEN] : [ENV_APIKEY]
-            let bk = try ed.apply(set: set, remove: rem,
-                                  setApiKeyHelper: cred.apiKeyHelper,
-                                  clearManagedApiKeyHelper: cred.apiKeyHelper == nil,
-                                  tag: "to-\(kind.rawValue)")
-            try? ed.setManagedMcpServer(enabled: false, command: selfExe())
-            if let m = sel { Store.setModel(kind: kind.rawValue, model: m) }
-            logEvent("switch.ok", ["to": kind.rawValue, "base": base, "model": sel ?? "",
-                                   "token": cred.token ?? "", "backup": bk ?? ""])
-            var w = ""
-            if let worst = pol.warnings.first(where: { $0.level == .danger }) ?? pol.warnings.first {
-                w = "\n⚠ " + worst.text
-            }
-            return SwitchResult(ok: true,
-                message: T("switch.ok") + " → \(b.title) · \(sel ?? "-")" + note + w, backup: bk)
-        } catch let e as SettingsFailure {
-            logEvent("switch.fail", ["to": kind.rawValue, "error": e.message])
-            return SwitchResult(ok: false, message: e.message)
-        } catch {
-            logEvent("switch.fail", ["to": kind.rawValue, "error": "\(error)"])
-            return SwitchResult(ok: false, message: "\(error)")
-        }
-
-    case .omlx:
-        return switchToOMLX(model: model, editor: ed)
-
-    default:
-        return SwitchResult(ok: false, message: "unsupported target: \(kind.rawValue)")
+    case .lmstudio: return startLMStudioServer()
+    case .strata: return launchStrataApp() && waitForStrataServing(timeout: 30) != nil
+    default: return false
     }
 }
 
-/// Global `switch omlx` (docs/04 4.3.6, global column): the MANAGED_KEYS env of the tier form
-/// and the managed `backend-key omlx --for <base>` apiKeyHelper, nothing else. Every other MANAGED_KEYS key
-/// is removed, so a token another backend left in settings.json does not take precedence over
-/// the helper. The tiers are read from oMLX's settings.json and not stored (decision Q1).
-/// oMLX is not started: a stopped server refuses the switch and leaves the file as it was.
-private func switchToOMLX(model: String?, editor ed: SettingsEditor) -> SwitchResult {
-    let src = discoverForSession(.omlx)
-    let b = src.backend
-    guard b.serving, let base = b.base else {
-        let msg = b.notes.last ?? T("note.omlx.down")
-        logEvent("switch.fail", ["to": "omlx", "error": msg])
-        return SwitchResult(ok: false, message: msg)
+private func notServingNote(_ b: Backend) -> String {
+    switch b.kind {
+    case .console, .hybrid: return T(b.present ? "note.console.down" : "note.console.nokey")
+    case .lmstudio: return T("note.lm.startfail")
+    case .strata: return T("note.strata.down")
+    case .omlx: return b.notes.last ?? T("note.omlx.down")
+    default: return T("note.custom.down")
     }
-    let models: OMLXSessionModels
-    do {
-        // "auto" and "default" mean the opus tier, as for the other kinds' stored model.
-        let explicit = (model == "auto" || model == "default" || model?.isEmpty == true) ? nil : model
-        models = try resolveOMLXSessionModels(tier: .opus, model: explicit, overrides: [:], backend: b,
-                                              settings: src.omlxSettings)
-    } catch let e as OMLXModelFailure {
-        logEvent("switch.fail", ["to": "omlx", "error": e.message])
-        return SwitchResult(ok: false, message: e.message)
-    } catch {
-        logEvent("switch.fail", ["to": "omlx", "error": "\(error)"])
-        return SwitchResult(ok: false, message: "\(error)")
+}
+
+/// Stores the model a selection named. Console and hybrid keep their stored model unless one is
+/// requested ("auto" clears it); the other kinds store the model the profile was written with.
+/// oMLX's tiers are read from oMLX's settings.json and not stored (decision Q1).
+private func storeSelectedModel(_ kind: BackendKind, requested: String?, written: String?) {
+    switch kind {
+    case .omlx:
+        return
+    case .console, .hybrid:
+        guard let requested else { return }
+        Store.setModel(kind: kind.rawValue, model: isAutoModel(requested) ? nil : requested)
+    default:
+        Store.setModel(kind: kind.rawValue, model: written)
     }
-    let pol = policyFor(.omlx, omlx: models, source: src)
-    var set = envSet(base: base, token: nil, model: models.main, tiers: models.tiers)
-    for (k, v) in policyEnv(pol) { set[k] = v }
-    let rem = MANAGED_KEYS.filter { set[$0] == nil }
-    do {
-        let bk = try ed.apply(set: set, remove: rem,
-                              setApiKeyHelper: sessionCredential(.omlx, endpoint: base, discoveredToken: nil).apiKeyHelper,
-                              tag: "to-omlx")
-        try ed.setManagedMcpServer(enabled: false, command: selfExe())
-        logEvent("switch.ok", ["to": "omlx", "base": base, "model": models.main,
-                               "opus": models.tiers.opus, "sonnet": models.tiers.sonnet,
-                               "haiku": models.tiers.haiku, "backup": bk ?? ""])
-        var w = ""
-        // Only a danger line is shown: the info lines describe omlxPolicy's inputs, and the
-        // caution about autoCompactWindow concerns the session profile, which this switch does not write.
-        if let worst = pol.warnings.first(where: { $0.level == .danger }) {
-            w = "\n⚠ " + worst.text
-        }
-        return SwitchResult(ok: true,
-            message: T("switch.ok") + " → \(b.title) · \(models.main)" + w
-                + "\n" + T("switch.omlx.profile"), backup: bk)
-    } catch let e as SettingsFailure {
-        logEvent("switch.fail", ["to": "omlx", "error": e.message])
-        return SwitchResult(ok: false, message: e.message)
-    } catch {
-        logEvent("switch.fail", ["to": "omlx", "error": "\(error)"])
-        return SwitchResult(ok: false, message: "\(error)")
+}
+
+/// True for a `--model` value that names no model.
+private func isAutoModel(_ model: String) -> Bool {
+    ["", "auto", "default"].contains(model)
+}
+
+/// Selects the backend `claude-switch run` starts (docs/05 5.4): checks that it serves, writes its
+/// session profile, then stores the kind. A failure leaves the stored selection as it was. Claude
+/// Code's global files are not written, so a running session and plain `claude` keep their backend.
+func selectBackend(_ kind: BackendKind, model: String? = nil, autoStart: Bool = true) -> SwitchResult {
+    logEvent("switch.start", ["to": kind.rawValue, "model": model ?? ""])
+    let refuse = { (message: String) in
+        logEvent("switch.fail", ["to": kind.rawValue, "error": message])
+        return SwitchResult(ok: false, message: message)
     }
+    if kind == .unknown { return refuse("unsupported target: \(kind.rawValue)") }
+    if kind == .official {
+        let warning = GlobalSettings.leftovers().changesBackend ? "\n⚠ " + T("switch.official.leftover") : ""
+        return storeSelection(Backend(kind: kind, title: T("menu.official")), warning: warning)
+    }
+
+    let explicit = model.flatMap { kind == .omlx && isAutoModel($0) ? nil : $0 }
+    if kind == .omlx, let explicit { return refuse(T("switch.omlx.nomodel") + " " + explicit) }
+    // The Console key is checked against the server now, not against the last 10 minutes' answer.
+    if kind == .console || kind == .hybrid { invalidateConsoleCache() }
+    var src = discoverForSession(kind)
+    if !src.backend.serving, autoStart, startServer(kind) { src = discoverForSession(kind) }
+    guard src.backend.serving else { return refuse(notServingNote(src.backend)) }
+
+    let profile: SessionProfile
+    do throws(SessionFailure) {
+        profile = try writeSessionProfile(SessionRequest(kind: kind, model: explicit), source: src)
+    } catch let e {
+        return refuse(e.message)
+    }
+    storeSelectedModel(kind, requested: explicit, written: profile.model)
+    var warning = ""
+    if let ctx = src.backend.models.first(where: { $0.id == profile.model })?.ctx, ctx < 25000 {
+        warning += "  ⚠ ctx \(ctx) < 25k"
+    }
+    let warnings = profile.policy?.warnings ?? []
+    if let worst = warnings.first(where: { $0.level == .danger }) ?? warnings.first(where: { $0.level == .caution }) {
+        warning += "\n⚠ " + worst.text
+    }
+    return storeSelection(src.backend, warning: warning)
+}
+
+/// Stores `b.kind` as the selection and reports it with the command that uses it. The first
+/// selection also says what it does not change and how to make `claude` follow it.
+private func storeSelection(_ b: Backend, warning: String) -> SwitchResult {
+    let isFirst = Store.load().selected == nil
+    Store.setSelected(b.kind)
+    let cfg = Store.load()
+    guard cfg.selectedKind == b.kind else {
+        return SwitchResult(ok: false, message: "cannot write \(Paths.configFile)")
+    }
+    let chosen = selectedBackend(cfg: cfg, discovered: [b])
+    logEvent("switch.ok", ["to": b.kind.rawValue, "base": b.base ?? "", "model": chosen.model ?? ""])
+    let model = b.kind == .official ? "" : " · \(chosen.model ?? "auto")"
+    let next = T("switch.run") + (isFirst ? "\n" + T("switch.first") : "")
+    return SwitchResult(ok: true, message: T("switch.ok") + " → \(b.title)" + model + warning + "\n" + next)
+}
+
+/// `console clear` and the menu item: a selection that needs the key goes back to official.
+func clearConsoleKey() {
+    if [.console, .hybrid].contains(Store.load().selectedKind) { _ = selectBackend(.official) }
+    deleteConsoleKey()
+    Store.setModel(kind: "console", model: nil)
+    Store.setModel(kind: "hybrid", model: nil)
+    invalidateConsoleCache()
+    logEvent("console.clear")
 }
 
 // MARK: - session launcher profile file
 
 /// Variables `omlx-cli launch claude` sets that only the oMLX session profile carries
-/// (docs/04 4.3.6). They are not in MANAGED_KEYS, so the global switch leaves them alone.
+/// (docs/04 4.3.6). They are not in MANAGED_KEYS, so the other kinds' profiles do not name them.
 private let OMLX_PROFILE_ENV: [String: String] = [
     "API_TIMEOUT_MS": "3000000",
     "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
@@ -641,14 +535,16 @@ private let OMLX_PROFILE_ENV: [String: String] = [
 
 /// Writes <AppSupport>/profiles/claude/<kind>.json (`Paths.profileDir`), a full Claude Code settings file:
 /// env block + the context policy (autoCompactWindow / window env) + the resident
-/// token status line. Returns (path, command, policy, credential).
+/// token status line. Returns (path, options, policy, credential); `options` are the arguments
+/// that make `claude` use it. `--mcp-config` takes every following word up to the next option as a
+/// file name, so it comes before `--settings` and a prompt can follow (docs/05 5.3.3).
 /// `omlx` carries the tier models resolved by the caller; without it the tiers of oMLX's
 /// settings.json are used, and an unknown tier model stops the write.
 /// `source`: the caller's discovery; without it the backend is discovered here.
 func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil,
                       omlx: OMLXSessionModels? = nil,
                       source: SessionBackend? = nil)
-    -> (path: String, command: String, policy: ContextPolicy, credential: SessionCredential)? {
+    -> (path: String, options: [String], policy: ContextPolicy, credential: SessionCredential)? {
     guard kind == .console || kind == .hybrid || kind == .lmstudio || kind == .strata || kind == .custom
             || kind == .omlx else { return nil }
     let cfg = Store.load()
@@ -664,7 +560,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
     var doc: [String: Any]
     var set: [String: String]
     let pol: ContextPolicy
-    var extraFlags = ""
+    var mcpOptions: [String] = []
     var tiers: TierModels? = nil
     if kind == .console {
         sel = (model == "auto" || model == "default") ? nil : (model ?? cfg.modelFor?["console"])
@@ -693,8 +589,8 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
                 ] as [String: Any]
             ]
         ]
-        guard jsonWrite(mcpPath, mcpDoc, fileMode: 0o600) else { return nil }
-        extraFlags = " --mcp-config \"\(mcpPath)\""
+        guard jsonWrite(mcpPath, mcpDoc) else { return nil }
+        mcpOptions = ["--mcp-config", mcpPath]
     } else if kind == .omlx {
         guard let models = omlx ?? (try? resolveOMLXSessionModels(tier: .opus, model: model, overrides: [:],
                                                                   backend: b, settings: src.omlxSettings))
@@ -739,16 +635,21 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
 
     let path = Paths.profileDir(.claude) + "/" + kind.rawValue + ".json"
     // Owner-only from the first byte: an lmstudio profile holds the token the user stored.
-    guard jsonWrite(path, doc, fileMode: 0o600) else { return nil }
+    guard jsonWrite(path, doc) else { return nil }
     logEvent("profile.write", ["kind": kind.rawValue, "model": sel ?? "",
                                "compact_window": pol.compactWindow ?? 0,
                                "model_window": pol.modelWindow ?? 0,
                                "resident_tokens": pol.resident?.budgetTokens ?? 0,
                                "statusline": wantLine])
-    return (path, "claude --settings \"\(path)\"\(extraFlags)", pol, cred)
+    return (path, mcpOptions + ["--settings", path], pol, cred)
 }
 
-// MARK: - session profile (shared by `profile` and `local command` / `local run`, docs/04 4.5.1)
+/// `claude` with the options of `writeProfileFile` as one line to paste: file names in double quotes.
+func claudeCommandLine(_ options: [String]) -> String {
+    (["claude"] + options.map { $0.hasPrefix("--") ? $0 : "\"\($0)\"" }).joined(separator: " ")
+}
+
+// MARK: - session profile (shared by `profile`, `run`, `local command` and `local run`, docs/04 4.5.1)
 
 enum SessionTool: String, CaseIterable {
     case claude, codex
@@ -798,8 +699,8 @@ struct SessionProfile {
     let policy: ContextPolicy?
     /// Codex only: the `-p` profile name.
     let codexName: String?
-    /// The line `profile <kind>` prints (`claude --settings "<path>"`). Claude Code only.
-    let claudeCommand: String?
+    /// The arguments that make `claude` use the profile. Claude Code only; empty for Codex.
+    let claudeOptions: [String]
     /// The credential the profile was written with (`sessionCredential`).
     let credential: SessionCredential
 }
@@ -811,7 +712,7 @@ func writeSessionProfile(_ r: SessionRequest, source src: SessionBackend) throws
     if r.tool == .codex {
         let p = try writeCodexProfile(kind: r.kind, model: r.model, source: src)
         return SessionProfile(request: r, path: p.path, model: p.model, tiers: nil, policy: nil,
-                              codexName: p.name, claudeCommand: nil, credential: p.credential)
+                              codexName: p.name, claudeOptions: [], credential: p.credential)
     }
     let b = src.backend
     guard b.present else {
@@ -839,7 +740,7 @@ func writeSessionProfile(_ r: SessionRequest, source src: SessionBackend) throws
         throw SessionFailure(.cannotWrite, "cannot write \(Paths.profileDir(.claude))/\(r.kind.rawValue).json")
     }
     return SessionProfile(request: r, path: p.path, model: p.policy.model, tiers: omlx?.tiers, policy: p.policy,
-                          codexName: nil, claudeCommand: p.command, credential: p.credential)
+                          codexName: nil, claudeOptions: p.options, credential: p.credential)
 }
 
 // MARK: - health check

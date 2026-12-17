@@ -120,7 +120,12 @@ CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch policy custom
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch profile custom
 CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude --settings /tmp/ccswitch-e2e/app/profiles/claude/custom.json -p "say OK"
 # expect ECHO_OK echo-model
+CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch switch custom
+CLAUDE_CONFIG_DIR=/tmp/ccswitch-e2e claude-switch run -- -p "say OK"
+# expect ECHO_OK echo-model
 ```
+
+Run it from a shell outside Claude Code, or `unset CLAUDECODE` first.
 
 Every command above aims at `/tmp/ccswitch-e2e`, so it writes neither the real `~/.claude` nor
 the app's own `config.json`. Section I lists every variable that redirects a path.
@@ -131,8 +136,8 @@ Each variable below replaces one path or address. `Core.swift` `Paths` reads the
 
 | Variable | Replaces | Without it |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | the folder of `settings.json`, `profiles/`, `.claude.json` | `~/.claude`, `~/.claude.json` |
-| `CLAUDE_SWITCH_APPSUPPORT_DIR` | the app's `config.json`, `backups/`, `switch.jsonl` | `~/Library/Application Support/ClaudeAPISwitch` |
+| `CLAUDE_CONFIG_DIR` | the folder of `settings.json` and `.claude.json`, which claude-switch only reads | `~/.claude`, `~/.claude.json` |
+| `CLAUDE_SWITCH_APPSUPPORT_DIR` | the app's `config.json`, `profiles/`, `switch.jsonl`, and the `backups/` of earlier versions | `~/Library/Application Support/ClaudeAPISwitch` |
 | `CLAUDE_SWITCH_OMLX_HOME` | oMLX's `settings.json` and `logs/server.log` | `~/.omlx` |
 | `CODEX_HOME` | where the Codex profile is written | `~/.codex` |
 | `CLAUDE_SWITCH_STRATA_INSTANCES` | the folder of Strata instance files | `~/.strata/data/native-instances` |
@@ -142,6 +147,7 @@ Each variable below replaces one path or address. `Core.swift` `Paths` reads the
 An empty string is not treated as unset: `CLAUDE_SWITCH_OMLX_HOME=""` makes the path `""`, so give
 every variable a real folder. LM Studio's files under `~/.lmstudio` have no variable;
 claude-switch only reads them, and `lms server start` acts on the real server.
+`CFFIXED_USER_HOME` moves the home folder itself, `~/.lmstudio` included.
 
 A run that writes files sets at least the first four.
 
@@ -153,7 +159,9 @@ folder, and prints no key value.
 | Script | Usage | What it prints |
 | --- | --- | --- |
 | `tests/probe_backend_key.sh` | `zsh tests/probe_backend_key.sh <binary>` | per case of `backend-key <kind> --for <URL>` and of the old form without `--for`: exit code, stdout bytes, stderr bytes, how often the fake key occurs in stdout and stderr. Every source is a temporary copy; since card k30 no case reads the real `~/.omlx/settings.json` |
-| `tests/probe_apikeyhelper.py` | `python3 -I tests/probe_apikeyhelper.py <binary> <label>` | per switching sequence: the `apiKeyHelper` left in `settings.json`, the one saved in the app config, and whether the other keys survived |
+| `tests/probe_global_files_untouched.sh` | `zsh tests/probe_global_files_untouched.sh <binary> <label> <empty folder>` | section N: `switch`, `profile` and `run` for every backend, then sha256, mode, inode and mtime of `settings.json` and `.claude.json`; the arguments `run` passes; what `status` says about items an earlier version left; a real `claude -p` per backend and the mock it reached. Exit code = number of `FAIL` rows |
+| `tests/probe_file_modes.sh` | `zsh tests/probe_file_modes.sh <binary> <label> <empty folder>` | the mode of every file claude-switch wrote and of the two global files |
+| `tests/test_console_e2e.py` | `python3 tests/test_console_e2e.py`, with the executable at `src/.build/release/claude-switch` | the `console`, `hybrid`, `ask` and MCP paths against a mock Console API; `ALL_CONSOLE_E2E_ASSERTIONS_PASSED` and exit 0 |
 | `tests/mock_cred_origin.py` | `python3 -I tests/mock_cred_origin.py <port> <name> <keys file> <log file>` | an Anthropic-compatible mock (also the oMLX GETs) that logs, per request, the name of the key in `x-api-key` and in `Authorization`, `empty`, `none`, or the length of an unknown value; never a value. `POST /v1/messages` answers 401 without a key from the keys file |
 | `tests/probe_key_binding.sh` | `zsh tests/probe_key_binding.sh <binary> <label> <empty folder>` | section M: two `mock_cred_origin.py` on 127.0.0.1, a real `claude -p` per session, and which key name reached which mock |
 | `tests/mock_omlx.py` | `python3 -I tests/mock_omlx.py <port> <key file>` | serves `GET /health`, `/v1/models/status`, `/api/status` from `tests/mock_omlx_*.json` and answers 400 to the two route probes |
@@ -274,6 +282,40 @@ old form, a missing or empty key, and a Strata address no instance file has; exi
 kind or `--for` value. `tests/probe_apikeyhelper.py`: the `--for` form and the old form are both
 recognised as claude-switch's helper (the user's own helper came back after `switch official`), and
 `/opt/x backend-key omlx --for http://h` is kept as the user's.
+
+## N. 2026-12-16, no global file is written (card k45)
+
+Run on the Mac Studio with Claude Code 2.1.350 and `zsh tests/probe_global_files_untouched.sh`, once
+with a build of 4d66d0f and once with the build of card k45. Every folder is under the work folder,
+LM Studio's `~/.lmstudio` through `CFFIXED_USER_HOME`; every backend is a `tests/mock_cred_origin.py`
+on 127.0.0.1 with its own random key.
+
+| Check | 4d66d0f | card k45 |
+| --- | --- | --- |
+| exit code (number of `FAIL` rows) / `PASS` rows | 55 / 41 | 0 / 96 |
+| sha256, mode, inode, mtime of `settings.json` and `.claude.json` after `switch`, `profile` and `run` for six backends and `official` | `settings.json` changed at every switch, `.claude.json` at `hybrid` | equal |
+| the same commands in a folder without the two files | both were created | none created |
+| `.ccswitch.lock`, new files in `backups/` | present | none |
+| `claude-switch run` | no such command, exit 2 | starts `claude` with `--settings <profile>`; `hybrid` adds `--mcp-config <file>` before it |
+| `run custom -- --settings x` | - | exit 64, `claude` not started |
+| `run` and `switch` while the backend does not serve | `switch` exit 1 | both refuse; `claude` is not started and the selection is kept |
+| `status` with managed `env` keys, `apiKeyHelper` and `console-credit` in the two files | no notice | names five items and how to remove them, no value in the notice, both files equal afterwards |
+| real `claude -p`, `--settings <profile>` and `switch; run`, for `console`, `lmstudio`, `strata`, `custom`, `omlx` | `--settings` arrived | exit 0 in all ten; each request arrived at that backend's mock with that backend's key name |
+| `run -- -p` with `hybrid` selected | - | `mcp_servers` of the init event lists `console-credit`; exit 1, because the folder has no login |
+| test keys in any output | 0 | 0 |
+
+Broken on purpose: one line in `selectBackend` that writes `settings.json` back with its own
+content. That build gave 15 `FAIL` rows, the first being `global files after switch console`.
+
+With the same k45 build, `probe_file_modes.sh`, `probe_profile_dir.sh`, `probe_key_binding.sh`,
+`probe_backend_key.sh` and `test_console_e2e.py` exited 0. `test_console_e2e.py` had failed when it
+was started inside a Claude Code session, because `ask` adds `--fork-session` when `CLAUDECODE` is
+set; the script now removes that variable from its environment.
+
+The wrapper script for VS Code in the README was run from a shell with the arguments the extension
+passes: exit 0, stdout one JSON document. Not run: the menu bar menu of this build, VS Code,
+JetBrains and Claude desktop. `tests/probe_apikeyhelper.py` was deleted: it tested the saving and
+restoring of the user's `apiKeyHelper` in `settings.json`, which no longer happens.
 
 ## H. 2026-11-18, the images in `docs/assets/`
 

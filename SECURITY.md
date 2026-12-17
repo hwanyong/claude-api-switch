@@ -11,13 +11,12 @@ Do not open a public issue for a vulnerability.
 
 | Resource | Access | Where |
 | --- | --- | --- |
-| `~/.claude/settings.json` | read, and writes only inside the `env` block and the managed `apiKeyHelper`; a write keeps the file's mode, and a file it creates is `0600` | `SettingsEditor.swift` |
-| `~/.claude.json` | read, and adds/removes only its own `mcpServers["console-credit"]` entry (`mcp-server`) when switching to/from `hybrid`; a write keeps the file's mode, and a file it creates is `0600` | `SettingsEditor.swift` |
-| `~/.claude/.ccswitch.lock` | create, `flock` exclusive lock | `SettingsEditor.swift` |
+| `~/.claude/settings.json` | read: the backend of plain `claude`, `autoCompactWindow`, `statusLine`, and the items an earlier version left. Never written. The menu item "Open settings.json" opens it in your text editor | `GlobalSettings.swift`, `Engine.swift`, `UIApp.swift` |
+| `~/.claude.json` | read: whether `mcpServers["console-credit"]` is there. Never written | `GlobalSettings.swift` |
 | `~/Library/Application Support/ClaudeAPISwitch/profiles/claude/<kind>.json`, `hybrid.mcp.json`, `console-ask.json` | create with mode `0600`; `~/.claude/profiles/` is not read or written | `Engine.swift`, `SessionAsk.swift` |
 | `$CODEX_HOME/ccswitch-omlx.config.toml` (default `~/.codex`) | create with mode `0600`; Codex's `config.toml` is not written | `CodexProfile.swift` |
 | `~/.omlx/settings.json`, `~/.omlx/logs/server.log` | read: host, port, `auth.api_key`, tier models, and the KV size per token from the log | `Discovery.swift` |
-| `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, session profiles, up to 20 backups of `settings.json` and up to 10 of `.claude.json`; its folders are `0700` and its files `0600` | `Core.swift` (`Paths`, `restrictAppSupport`) |
+| `~/Library/Application Support/ClaudeAPISwitch/` | own config, log, session profiles, and the `backups/` an earlier version left; its folders are `0700` and its files `0600` | `Core.swift` (`Paths`, `restrictAppSupport`) |
 | macOS keychain | read-only lookup of `Claude Safe Storage` (official login state); read/write/delete of `ClaudeAPISwitch.console` when you set or remove a Console API key | `Core.swift`, `Engine.swift`, `CLI.swift` |
 | `~/.strata/data/native-instances/*.json` | read: host, port, api key, model id, engine log path | `Discovery.swift` |
 | `~/.lmstudio/.internal/http-server-config.json`, `lms` | read config, run `lms server start/stop/status` | `Discovery.swift` |
@@ -34,14 +33,15 @@ empty body to `POST /v1/messages` and `POST /v1/responses` to see whether the ro
 
 | Rule | Implementation |
 | --- | --- |
-| `settings.json`, the session profiles and the Codex profile hold no oMLX key and no key of a Strata or custom endpoint. Claude Code runs `"apiKeyHelper": "\"…/claude-switch\" backend-key <kind> --for '<base URL>'"` (Codex runs the same command through `auth.command`, with its `base_url`), and the command reads the key when it is asked: oMLX from `~/.omlx/settings.json` `auth.api_key`, Strata from the instance file whose `host:port` is the `--for` URL, custom from the app config. It prints the key only while that backend is still configured with the `--for` URL, so a key changed together with the address is not sent to the address the profile was written for; otherwise it prints nothing, exits 1 and names the command that writes the helper again. A helper without `--for`, written by a claude-switch before card k30, prints no key | `sessionCredential`, `backendKey` in `Engine.swift`, `CodexProfile.swift` |
-| For `console` the key stays in macOS Keychain (`ClaudeAPISwitch.console`) and `settings.json` / `console.json` carries `"apiKeyHelper": "\"…/claude-switch\" keychain-key"` | `Core.swift`, `Engine.swift` |
+| The session profiles and the Codex profile hold no oMLX key and no key of a Strata or custom endpoint. Claude Code runs `"apiKeyHelper": "\"…/claude-switch\" backend-key <kind> --for '<base URL>'"` (Codex runs the same command through `auth.command`, with its `base_url`), and the command reads the key when it is asked: oMLX from `~/.omlx/settings.json` `auth.api_key`, Strata from the instance file whose `host:port` is the `--for` URL, custom from the app config. It prints the key only while that backend is still configured with the `--for` URL, so a key changed together with the address is not sent to the address the profile was written for; otherwise it prints nothing, exits 1 and names the command that writes the helper again. A helper without `--for`, written by a claude-switch before card k30, prints no key | `sessionCredential`, `backendKey` in `Engine.swift`, `CodexProfile.swift` |
+| For `console` the key stays in macOS Keychain (`ClaudeAPISwitch.console`) and the session profile `console.json` carries `"apiKeyHelper": "\"…/claude-switch\" keychain-key"` | `Core.swift`, `Engine.swift` |
 | A Strata or custom endpoint without a key gets a placeholder `ANTHROPIC_AUTH_TOKEN`, the kind's name | `sessionCredential` |
-| An LM Studio token you stored is written into the `env` block of `settings.json` and into the session profile | `sessionCredential` |
+| An LM Studio token you stored is written into the session profile | `sessionCredential` |
 | The custom endpoint key and the LM Studio token you enter are stored in plaintext in the app's own `config.json`. No key is written to the log or the menu text: `logEvent` masks any field whose key contains `token` or `key`; the menu and `status` print `maskSecret` output (`first4…last4`, `****` for 8 characters or fewer) | `Store.swift`, `Core.swift` |
-| Every settings, config, profile, backup and key file claude-switch writes goes through one temp file and rename. `mkstemp` creates the temp file `0600` and the final mode is set before the first byte, so a key is never briefly world readable | `atomicWrite` in `Core.swift` |
-| `config.json` and the backups hold keys in plaintext: a backup is a copy of `settings.json` or `.claude.json`. Whenever claude-switch writes into its folder, it sets the folders there to `0700` and the files to `0600`, including what an earlier build left at `0644` | `ensureDir`, `restrictAppSupport` in `Core.swift` |
-| `ANTHROPIC_API_KEY` is removed on every switch to a local endpoint, and a session profile writes every managed key it does not set as `""`, so a leftover key or token in the global settings is not used | `switchTo`, `writeProfileFile` in `Engine.swift` |
+| Every config, profile and key file claude-switch writes goes through one temp file and rename. `mkstemp` creates the temp file `0600` and the final mode is set before the first byte, so a key is never briefly world readable | `atomicWrite` in `Core.swift` |
+| `config.json` holds keys in plaintext, and so can `backups/`: the versions that wrote the global files copied the whole `settings.json` and `.claude.json` there at each switch. This version adds no copy and deletes none; remove them with `rm -r "$HOME/Library/Application Support/ClaudeAPISwitch/backups"`. Whenever claude-switch writes into its folder, it sets the folders there to `0700` and the files to `0600`, including what an earlier build left at `0644` | `ensureDir`, `restrictAppSupport` in `Core.swift` |
+| A session profile writes every managed key it does not set as `""`, so a key or token in the global settings, `ANTHROPIC_API_KEY` included, is not sent to the profile's address | `sessionProfileEnv` in `Engine.swift` |
+| `status` and the menu list what an earlier version left in the global files by name, without values. The `current:` line of `status` shows the model and the address found there, never a key | `GlobalLeftovers` in `GlobalSettings.swift` |
 
 ## `console_analyze` input
 
@@ -67,9 +67,10 @@ Limits of this rule:
 
 ## Trust model
 
-The app runs as your user, with your user's permissions, and it edits a file your
-user owns. It does not escalate, install kernel extensions, or run a daemon: the
-login item is the same `.app` bundle, registered through `SMAppService`.
+The app runs as your user, with your user's permissions, and it writes its own folder, its
+Keychain item, the Codex profile and, with `install-cli`, two scripts in `~/.local/bin`. It does
+not escalate, install kernel extensions, or run a daemon: the login item is the same `.app`
+bundle, registered through `SMAppService`.
 
 Releases are **ad-hoc signed** (`codesign -s -`). There is no Developer ID
 signature and no notarization, so Gatekeeper blocks a downloaded bundle until you
@@ -79,9 +80,9 @@ trust a downloaded binary.
 
 ## Things this app will not do
 
-- It will not modify a `settings.json` that fails to parse. It refuses and leaves
-  the file untouched (verified: exit code 1, unchanged file checksum).
-- It will not touch any key outside `env` (except `"apiKeyHelper"`: it writes its own `keychain-key` or `backend-key` command there, keeps your own helper aside while it does so, and puts it back afterwards). A write that changes top-level keys
-  such as `hooks`, `model` or `permissions` is a bug: report it.
+- It will not write `~/.claude/settings.json` or `~/.claude.json`. It has no function that does, and
+  `tests/probe_global_files_untouched.sh` compares both files before and after the switching
+  commands. A change to either file by claude-switch is a bug: report it. What an earlier version
+  left there is shown by `status`, and removing it is left to you.
 - It will not run a status line that can kill your session: `statuslineMain`
   always returns 0 (`Watch.swift`).

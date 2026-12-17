@@ -28,7 +28,11 @@ struct StoreConfig: Codable {
     var language: String?             // "ko" | "en" | nil(auto)
     var policyFor: [String: BackendPolicy]?   // backend kind -> context policy
     var custom: CustomEndpoint?               // the one declared endpoint
-    var savedApiKeyHelper: String?            // user's own apiKeyHelper, held while console owns the key
+    var savedApiKeyHelper: String?            // user's own apiKeyHelper, replaced by an older claude-switch (read only)
+    var selected: String?                     // backend kind `run` starts; nil = never selected
+
+    /// The kind `claude-switch run` starts without a <kind>.
+    var selectedKind: BackendKind { selected.flatMap(BackendKind.init(rawValue:)) ?? .official }
 }
 
 enum Store {
@@ -45,13 +49,9 @@ enum Store {
         atomicWrite(Paths.configFile, data)
     }
 
-    static func savedApiKeyHelper() -> String? {
-        return load().savedApiKeyHelper
-    }
-
-    static func setSavedApiKeyHelper(_ value: String?) {
+    static func setSelected(_ kind: BackendKind) {
         var cfg = load()
-        cfg.savedApiKeyHelper = value
+        cfg.selected = kind.rawValue
         save(cfg)
     }
 

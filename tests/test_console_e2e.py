@@ -96,6 +96,7 @@ def main():
             json.dump(initial_claude_json, f)
 
         env = os.environ.copy()
+        env.pop("CLAUDECODE", None)  # set inside a Claude Code session; `ask` then adds --fork-session
         env["HOME"] = home
         env["CLAUDE_CONFIG_DIR"] = claude_dir
         env["CLAUDE_SWITCH_APPSUPPORT_DIR"] = os.path.join(home, "appsupport")
@@ -103,6 +104,21 @@ def main():
         profile_dir = os.path.join(home, "appsupport", "profiles", "claude")
         env["CLAUDE_SWITCH_CONSOLE_BASE"] = base_url
         env["CLAUDE_SWITCH_KEYCHAIN_FILE"] = kc_file
+
+        def global_files():
+            """Bytes, mode, inode and mtime of Claude Code's two global files."""
+            out = []
+            for path in (settings_path, claude_json_path):
+                st = os.stat(path)
+                with open(path, "rb") as f:
+                    out.append((f.read(), st.st_mode, st.st_ino, st.st_mtime_ns))
+            return out
+
+        def profile(name):
+            with open(os.path.join(profile_dir, name)) as f:
+                return json.load(f)
+
+        globals_before = global_files()
 
         def run(args, stdin_text=None, expect=0, cwd=None):
             p = subprocess.run([BIN] + args, input=stdin_text, text=True,
@@ -125,29 +141,23 @@ def main():
         c_out = run(["check", "console"])
         assert "HTTP 200" in c_out, c_out
 
-        # 4. switch console (auto model tier)
-        run(["switch", "console"])
+        # 4. switch console (auto model tier) writes the session profile and the selection
+        out = run(["switch", "console"])
+        assert "claude-switch run" in out, out
         st = json.loads(run(["status", "--json"]))
-        assert st["current"]["kind"] == "console", st
-        with open(settings_path) as f:
-            doc = json.load(f)
-        assert "keychain-key" in doc.get("apiKeyHelper", ""), doc
-        assert doc["hooks"] == {"PreToolUse": []}
-        assert doc["permissions"] == {"allow": ["Read"]}
-        assert doc["env"]["MYPRESERVED"] == "alive"
-        assert "ANTHROPIC_API_KEY" not in doc["env"]
-        assert "ANTHROPIC_SMALL_FAST_MODEL" not in doc["env"]
+        assert st["selected"]["kind"] == "console", st
+        assert st["current"]["kind"] == "official", st
+        doc = profile("console.json")
+        assert "keychain-key" in doc["apiKeyHelper"], doc
+        assert doc["env"]["ANTHROPIC_BASE_URL"] == base_url, doc
+        # "" overrides a value of the user's settings.json.
+        assert doc["env"]["ANTHROPIC_API_KEY"] == "" and doc["env"]["ANTHROPIC_MODEL"] == "", doc
 
         # 5. switch console --model claude-fable-5-2, then back to auto
         run(["switch", "console", "--model", "claude-fable-5-2"])
-        with open(settings_path) as f:
-            doc = json.load(f)
-        assert doc["env"].get("ANTHROPIC_MODEL") == "claude-fable-5-2"
-        assert "ANTHROPIC_HAIKU_MODEL" not in doc["env"] and "ANTHROPIC_DEFAULT_HAIKU_MODEL" not in doc["env"]
+        assert profile("console.json")["env"]["ANTHROPIC_MODEL"] == "claude-fable-5-2"
         run(["switch", "console", "--model", "auto"])
-        with open(settings_path) as f:
-            doc = json.load(f)
-        assert "ANTHROPIC_MODEL" not in doc["env"]
+        assert profile("console.json")["env"]["ANTHROPIC_MODEL"] == ""
 
         # 6. session profile generation (0600 + zero plaintext secret)
         p_out = run(["profile", "console", "--model", "claude-haiku-4-5"])
@@ -176,17 +186,11 @@ def main():
         # 7.5 Hybrid mode switch + MCP stdio JSON-RPC verification + profile hybrid
         run(["switch", "hybrid", "--model", "claude-fable-5-2"])
         st_hyb = json.loads(run(["status", "--json"]))
-        assert st_hyb["current"]["kind"] == "hybrid", st_hyb
-        assert st_hyb["current"]["model"] == "claude-fable-5-2", st_hyb
-        with open(settings_path) as f:
-            doc_hyb = json.load(f)
-        assert "apiKeyHelper" not in doc_hyb, doc_hyb
-        assert doc_hyb == initial_settings, doc_hyb
-        with open(claude_json_path) as f:
-            cj_hyb = json.load(f)
-        assert "my-existing-mcp" in cj_hyb["mcpServers"], cj_hyb
-        assert "console-credit" in cj_hyb["mcpServers"], cj_hyb
-        assert cj_hyb["mcpServers"]["console-credit"]["args"] == ["mcp-server"]
+        assert st_hyb["selected"]["kind"] == "hybrid", st_hyb
+        assert st_hyb["selected"]["model"] == "claude-fable-5-2", st_hyb
+        assert profile("hybrid.json")["apiKeyHelper"] == "", profile("hybrid.json")
+        servers = profile("hybrid.mcp.json")["mcpServers"]
+        assert list(servers) == ["console-credit"] and servers["console-credit"]["args"] == ["mcp-server"], servers
 
         sample_file = os.path.join(tmp, "sample.swift")
         with open(sample_file, "w") as f:
@@ -233,7 +237,8 @@ def main():
         assert len(sent) == 1 and "let answer = 42" in sent[0]["messages"][0]["content"], sent
 
         hyb_prof_out = run(["profile", "hybrid"])
-        assert "--mcp-config" in hyb_prof_out, hyb_prof_out
+        # --mcp-config before --settings: a prompt can follow the printed line (docs/05 5.3.3).
+        assert 0 < hyb_prof_out.find("--mcp-config") < hyb_prof_out.find("--settings"), hyb_prof_out
         assert os.path.exists(os.path.join(profile_dir, "hybrid.mcp.json"))
 
         # 7b. Multi-session `sessions`, `ask -s <id|prefix>`, ambiguous guard, nested `!` auto-fork, and `install-cli`
@@ -308,17 +313,13 @@ def main():
         ask_prof = os.path.join(profile_dir, "console-ask.json")
         assert os.path.exists(ask_prof)
 
-        # 8. switch back to official removes managed apiKeyHelper & managed MCP, preserving user MCP
+        # 8. switch back to official; no command above wrote the global files
         env_clean = env.copy()
         del env_clean["CLAUDE_SWITCH_CONSOLE_BASE"]
         p2 = subprocess.run([BIN, "switch", "official"], text=True, capture_output=True, env=env_clean, timeout=10)
         assert p2.returncode == 0
-        with open(settings_path) as f:
-            doc_after = json.load(f)
-        assert doc_after == initial_settings, f"mismatch after official restore: {doc_after}"
-        with open(claude_json_path) as f:
-            cj_after = json.load(f)
-        assert cj_after == initial_claude_json, f"mismatch in .claude.json after official restore: {cj_after}"
+        assert json.loads(run(["status", "--json"]))["selected"]["kind"] == "official"
+        assert global_files() == globals_before, "a global file changed"
 
         # 9. Verify zero plaintext secret anywhere under home/claude_dir/appSupport
         for root_dir, _, files in os.walk(home):

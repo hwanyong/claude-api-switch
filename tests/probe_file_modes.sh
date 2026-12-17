@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Card k33 run: with umask 022, every file claude-switch writes under <AppSupport> is 0600 (folders
-# <AppSupport> and backups 0700), 0644 files of an earlier build included, and another tool's
-# settings.json / .claude.json keep the mode they had.
+# <AppSupport> and backups 0700), 0644 files of an earlier build included. The global files are
+# covered by tests/probe_global_files_untouched.sh.
 # usage: zsh tests/probe_file_modes.sh <claude-switch binary> <label> <empty work folder>
 # One mock (tests/mock_cred_origin.py) on 127.0.0.1 stands for the custom endpoint and the Console
 # API. Every claude-switch and Claude Code folder is under the work folder. Prints only file names,
@@ -64,22 +64,8 @@ holders
 cs switch hybrid
 cs profile custom
 cs switch official
-cs restore latest
-echo "  after switch hybrid, profile custom, switch official, restore latest:"; modes
+echo "  after switch hybrid, profile custom, switch official:"; modes
 
-chmod 600 $CFG/settings.json $CFG/.claude.json
-cs switch hybrid
-cs switch custom
-cs switch official
-cs restore latest
-echo "  settings.json and .claude.json set to 600, then hybrid, custom, official, restore:"
-(cd $T && stat -f '    %Lp %N' claude/settings.json claude/.claude.json)
-
-rm -f $CFG/settings.json
-cs switch custom
-echo "  settings.json removed, then switch custom:"
-(cd $T && stat -f '    %Lp %N' claude/settings.json)
-
-echo "  leftover temp files: $(print -rl -- $T/**/*.ccswitch.*(ND) | grep -v '\.ccswitch\.lock$' | grep -c .)"
+echo "  leftover temp files: $(print -rl -- $T/**/*.ccswitch.*(ND) | grep -c .)"
 echo "  lines with a test key in stdout/stderr, switch.jsonl, watch.json: $(cat $T/out/* "$APP"/switch.jsonl "$APP"/watch.json(N) | grep -c -F -f $T/keys.only)"
 holders

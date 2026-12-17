@@ -2,13 +2,14 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-A macOS menu bar app that repoints Claude Code between the official Anthropic API
-(OAuth subscription), Console API credits (`apiKeyHelper` backed by macOS Keychain),
-Hybrid mode (OAuth main chat + built-in `stdio` Console MCP agent for heavy tasks),
-LM Studio, a Strata engine, oMLX, or one Anthropic-compatible endpoint you declare, and
-sizes a local context window to what your engine can actually keep in RAM. It also writes
-a Codex profile for oMLX, and its `local` command group lets another agent start a session
-on a local model.
+A macOS menu bar app and CLI that start Claude Code sessions on the official Anthropic API
+(OAuth subscription), Console API credits (`apiKeyHelper` backed by macOS Keychain), Hybrid mode
+(OAuth main chat + built-in `stdio` Console MCP agent for heavy tasks), LM Studio, a Strata
+engine, oMLX, or one Anthropic-compatible endpoint you declare. It never writes Claude Code's
+global files (`~/.claude/settings.json`, `~/.claude.json`): each backend is a session profile
+passed with `--settings`. It also sizes a local context window to what your engine can actually
+keep in RAM, writes a Codex profile for oMLX, and its `local` command group lets another agent
+start a session on a local model.
 
 The part that is not just a switcher: it reads the engine's own log to measure how
 much KV cache fits in free memory and how fast the engine re-reads a cold prompt,
@@ -21,19 +22,22 @@ window and then enforces that guess.
 mark on `Custom endpoint`, result line `Switched → 127.0.0.1 · echo-model` and the warning
 `engine residency not measured: no conversation-cache lines in the engine log`](docs/assets/demo.gif)
 
-One click on a declared endpoint writes the endpoint keys into the `env` block of
-`~/.claude/settings.json`. The reopened menu prints what it wrote, and prints a warning
-where a context window would go when the engine log holds no measurement to derive one
-from. The screenshots show the English UI strings; the menu also renders in Korean.
+These images were recorded with an earlier version, which wrote the endpoint into the `env` block
+of `~/.claude/settings.json`. Today the same click stores the selection and writes a session
+profile, the header line reads `Selected: …`, and `claude-switch run` starts a session on it. The
+menu still prints a warning where a context window would go when the engine log holds no
+measurement to derive one from. The screenshots show the English UI strings; the menu also renders
+in Korean.
 
 ## What it fixes
 
 | Symptom | Cause | What this app does |
 | --- | --- | --- |
-| "I switched and nothing changed" | Claude Code reads the endpoint from the `env` block of `~/.claude/settings.json`, and a leftover `ANTHROPIC_API_KEY` wins precedence | A switch writes only the keys it owns (the eleven in `MANAGED_KEYS`) and always removes `ANTHROPIC_API_KEY` |
+| "I switched and nothing changed" | Claude Code merges the `env` of every settings file key by key, so a leftover `ANTHROPIC_API_KEY` or token in `~/.claude/settings.json` is used next to the new endpoint | The session profile writes all eleven keys of `MANAGED_KEYS`; the ones the backend does not use are `""`, which hides the global value |
 | "My local session dies with `prompt too long`" | Claude Code guesses the context window of an unknown model id and enforces that guess | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is set from the `meta.n_ctx` the endpoint itself reports |
 | "It works, then gets crawlingly slow after a while" | The session outgrew the KV cache the engine can hold, so conversations get evicted and each next request re-reads the whole prompt cold | The auto-compact window is set from measured `bytes/token` and measured prefill speed |
-| "I lost my hooks / permissions / model settings" | A config editor rewrote the whole file | Only the `env` block is touched. Verified below: `hooks`, `model`, `permissions` and your own `env` keys survive |
+| "I lost my hooks / permissions / model settings" | A config editor rewrote the whole file | Neither global file is written. `tests/probe_global_files_untouched.sh` compares their sha256, mode, inode and mtime before and after the commands |
+| "A running session changed its backend" | Claude Code reloads `~/.claude/settings.json` while a session runs | A session started with `--settings` keeps the address and key it started with |
 | "Is this session on the local model or not?" | Nothing shows it | Menu bar icon plus an in-session status line that prints the real used/window pair from Claude Code |
 
 ## Quick start
@@ -56,35 +60,109 @@ quarantine flag. Building from source skips all of it.
 
 ## What changes when you switch
 
-A switch writes two places in `~/.claude/settings.json`: the `env` block and, when the backend
-has a key, the `apiKeyHelper` line. (Hybrid mode also adds one entry to `~/.claude.json`.)
-
-| Key | Owned by this app | On switch to a local endpoint | On switch back to official |
-| --- | --- | --- | --- |
-| `ANTHROPIC_BASE_URL` | yes | endpoint base, no trailing `/v1` | removed |
-| `ANTHROPIC_AUTH_TOKEN` | yes | oMLX, and Strata or a custom endpoint with a key: removed. LM Studio: the stored token, or `lmstudio`. Strata or custom without a key: a placeholder that is not a key | removed |
-| `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | yes | the selected model id. oMLX: the tier models of its `settings.json` | removed |
-| `CLAUDE_CODE_ATTRIBUTION_HEADER` | yes | `0` (LM Studio's own recommendation) | removed |
-| `ANTHROPIC_API_KEY` | yes, remove-only | removed, so it cannot win precedence | removed |
-| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | yes | the model's real `n_ctx` | removed |
-| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | yes, only with `--hard` | the derived window, env form | removed |
-| `apiKeyHelper` (top-level) | the `backend-key <kind>` and `keychain-key` commands this app writes | `"<app>" backend-key <kind> --for '<base URL>'` for oMLX, and for Strata or a custom endpoint with a key | removed; a helper of your own that was there before is restored |
-| other `env` keys and top-level keys | no | left alone | left alone |
-
-Re-verified on 2026-12-14 against an isolated config dir with a fixture user file, switching to
-a custom endpoint that has a key:
-
 ```
-top-level keys: ['apiKeyHelper', 'env', 'hooks', 'model', 'permissions']
-env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
-           'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
-           'CLAUDE_CODE_ATTRIBUTION_HEADER', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'MYPRESERVED']
+$ claude-switch switch custom
+Selected → 127.0.0.1 · echo-model
+Start a session on it: claude-switch run
+`claude` without options still uses your own global settings, and a running session keeps its backend. To have `claude` use the selection, add to ~/.zshrc: alias claude='claude-switch run --'
+$ claude-switch run                        # claude on the selected backend
+$ claude-switch run omlx -- -p "say OK"    # claude on another one, this time only
 ```
 
-`MYPRESERVED` is the fixture's own `env` key. It survives.
+A switch, from the menu or the CLI, checks that the backend answers, writes its session profile and
+stores the kind in the app's own `config.json` (`selected`). It writes neither
+`~/.claude/settings.json` nor `~/.claude.json`. The last line of `switch` is printed only for the
+first selection; the app does not edit `~/.zshrc`.
 
-A switch applies to **new** `claude` processes. A session that is already running
-keeps the environment it started with; the menu says so in its header.
+`claude-switch run` writes the profile again, because a port or a model may have changed, and then
+replaces itself with `claude --settings <profile>` (for hybrid, `claude --mcp-config <file>
+--settings <profile>`), so stdin, stdout and the exit code are Claude Code's. With `official`
+selected, or nothing selected yet, it runs `claude` with no option added. When the backend does not
+answer, `run` prints the reason and starts nothing; it does not fall back to the official API.
+Claude Code uses only the last `--settings` on its command line, so `run` refuses one of your own
+for every kind but `official` (exit code 64).
+
+| Key in the profile | Local endpoint |
+| --- | --- |
+| `ANTHROPIC_BASE_URL` | endpoint base, no trailing `/v1` |
+| `ANTHROPIC_AUTH_TOKEN` | oMLX, and Strata or a custom endpoint with a key: `""`. LM Studio: the stored token, or `lmstudio`. Strata or custom without a key: a placeholder that is not a key |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | the selected model id. oMLX: the tier models of its `settings.json` |
+| `CLAUDE_CODE_ATTRIBUTION_HEADER` | `0` (LM Studio's own recommendation) |
+| `ANTHROPIC_API_KEY` | `""`, so a global one is not used |
+| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | the model's real `n_ctx` |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | the derived window with `--hard`, else `""` |
+| `apiKeyHelper` (top-level) | `"<app>" backend-key <kind> --for '<base URL>'` for oMLX, and for Strata or a custom endpoint with a key |
+
+`status` prints both answers: `selected:` is what `claude-switch run` starts, `current:` is what
+`claude` without options uses, read from your global files. `status --json` has the same two as
+`selected` and `current`, and the names of the next section's items as `leftovers`.
+
+### Programs that start `claude`
+
+A selection reaches only a session that gets the profile. What to set in each program:
+
+| Program | How it gets a backend | What does not work |
+| --- | --- | --- |
+| Terminal | `claude-switch run`, or the alias above, or the line `claude-switch profile <kind>` prints | - |
+| `cc-ask` | always the Console profile; nothing to set | it does not follow the selection |
+| `claude-switch local run <kind>` | nothing to set | it does not follow the selection |
+| `claude --bg`, agent view | `claude-switch run -- --bg "<prompt>"` | - |
+| `uk run` (the uhd-kanban plugin) | the profile's path in `run.settings` of `.uhd-kanban/config.json` | hybrid: there is no way to pass `--mcp-config` |
+| VS Code extension | `claudeCode.claudeProcessWrapper` set to the script below, or `claudeCode.useTerminal` with the alias | with a wrapper, the limits the [VS Code settings page](https://code.claude.com/docs/en/vs-code-settings) lists |
+| JetBrains plugin | "Claude command" set to `/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch run --` | - |
+| Claude desktop app, Code tab | none found in its documentation | local backends: Desktop sets `ANTHROPIC_BASE_URL` itself. Hybrid: the `console-credit` server earlier versions registered globally is no longer added; see below |
+
+VS Code passes the path of its bundled `claude` as the first argument, so the wrapper drops it:
+
+```sh
+#!/bin/sh
+shift
+exec /Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch run -- "$@"
+```
+
+The script was run from a shell in that form on 2026-12-16. The VS Code extension and the JetBrains
+plugin themselves were not run: neither IDE is installed on the machine this was tested on.
+
+To keep `console_analyze` in Claude desktop sessions, register the server yourself. This is your
+own entry in `~/.claude.json`, and `status` will list it with the leftovers of the next section:
+
+```sh
+claude mcp add-json console-credit -s user \
+  '{"type":"stdio","command":"/Applications/ClaudeAPISwitch.app/Contents/MacOS/claude-switch","args":["mcp-server"]}'
+```
+
+### Items an earlier version left in the global files
+
+Earlier versions wrote the backend into `~/.claude/settings.json`, and the hybrid MCP server into
+`~/.claude.json`. A session profile hides what is left there. `claude` without options still uses it,
+and so does `claude-switch run` with `official` selected, because that is `claude` without options;
+`switch official` warns in that case. `status` and the menu list the items by name, without values, and
+do not change them:
+
+```
+Left in the global files by an older claude-switch; `claude` without options still uses them
+  - settings.json env.ANTHROPIC_BASE_URL
+  - settings.json env.ANTHROPIC_MODEL
+  - settings.json apiKeyHelper
+  - .claude.json mcpServers.console-credit
+  To remove (claude-switch does not write these files):
+    claude mcp remove console-credit -s user
+    delete the settings.json items above in /Users/you/.claude/settings.json
+    env items can be values you wrote yourself: keep those
+    or, with the older claude-switch still installed: claude-switch switch official
+```
+
+Before you update, `claude-switch switch official` in the old version removes all of them and puts
+your own `apiKeyHelper` back.
+
+Earlier versions also kept full copies of both files in
+`~/Library/Application Support/ClaudeAPISwitch/backups/`. A copy can hold a token. This version
+writes no new ones and deletes none, because a copy may be the only record of an older setting.
+When you no longer need them:
+
+```sh
+rm -r "$HOME/Library/Application Support/ClaudeAPISwitch/backups"
+```
 
 ## Hybrid mode: what `console_analyze` sends
 
@@ -226,7 +304,7 @@ resident budget: 206k tokens (parked 1 conversations, evictions 75)
   switch_claude_code_api  145k/524k budget 103k (141%) ⛔ /compact now  iq3_s
 ```
 
-## Session profile: one terminal, no global change
+## Session profile
 
 ```
 $ claude-switch profile custom
@@ -253,8 +331,8 @@ moves it); `~/.claude/profiles/` is left to you and is never read or written:
 -rw-------  /Users/you/Library/Application Support/ClaudeAPISwitch/profiles/claude/custom.json
 ```
 
-Global and session scope stay independent: the global setting can stay on the official
-API while one terminal runs the local model.
+Each kind has its own file, so selecting another backend does not change a profile already written,
+and two terminals can run two backends at the same time.
 
 ## oMLX
 
@@ -265,17 +343,19 @@ never writes it: host, port, `auth.api_key`, and the tier models `claude_code.op
 ```sh
 claude-switch models omlx                  # model ids oMLX serves, with n_ctx
 claude-switch check omlx                   # one POST /v1/messages round trip
-claude-switch switch omlx                  # global: ~/.claude/settings.json
+claude-switch switch omlx                  # select it for `claude-switch run`
 claude-switch switch official              # and back
-claude-switch profile omlx                 # one terminal: opus tier model
-claude-switch profile omlx --tier sonnet   # one terminal: sonnet tier model
+claude-switch run omlx                     # start claude on it without selecting it
+claude-switch profile omlx                 # write the profile: opus tier model
+claude-switch profile omlx --tier sonnet   # write the profile: sonnet tier model
 claude-switch policy omlx                  # the derived context window
 ```
 
-`--opus`, `--sonnet`, `--haiku` and `--model` replace a tier for that one profile. A global
-`switch omlx` writes the endpoint, model and window keys; the session profile additionally sets
-`API_TIMEOUT_MS`, `CLAUDE_CODE_AUTO_MODE_SERVER`, `permissions.deny` for `LSP` and
-`useAutoModeDuringPlan`.
+`--opus`, `--sonnet`, `--haiku` and `--model` replace a tier until the profile is written
+again: `run` and `switch` read the tiers from oMLX each time. `switch omlx --model` is therefore
+refused; for one session use `claude-switch run omlx -- --model <id>`. Besides the endpoint, model
+and window keys the profile sets `API_TIMEOUT_MS`, `CLAUDE_CODE_AUTO_MODE_SERVER`,
+`permissions.deny` for `LSP` and `useAutoModeDuringPlan`.
 
 ### Codex
 
@@ -350,7 +430,7 @@ same entry: **Set custom endpoint…**. Detection stays live even for a hand-dec
 endpoint: `GET /v1/models` decides whether it is serving, and its `meta.n_ctx` decides
 the model window. Nothing tries to start a server this app does not know how to start.
 
-![After the click. Header: `Current: custom · http://127.0.0.1:19430`, `Applies to NEW
+![After the click, earlier version. Header: `Current: custom · http://127.0.0.1:19430`, `Applies to NEW
 claude sessions`, result line `✓ Switched → 127.0.0.1 · echo-model ⚠ engine residency not
 measured: no conversation-cache lines in the engine log`. The check mark sits on
 `Custom endpoint`, and `Official Claude API`, `LM Studio (Bionic) (stopped)` and `Strata`
@@ -369,18 +449,19 @@ to NEW claude sessions`, `⛔ Live token load 168%`. Endpoint rows: `✓ Officia
 rows: `Check status now ⌘R`, `Copy new-session command`, `Restore backup`,
 `Open settings.json`, `Open log`, `✓ Start at login`, `Quit ⌘Q`](docs/assets/menu.png)
 
-The screenshots above were captured before the menu was grouped, so their rows are flat. The
-menu now reads:
+The screenshots above were captured with an earlier version: its rows are flat, its header reads
+`Current` and it has `Restore backup`. The menu now reads:
 
 | Item | Behaviour |
 | --- | --- |
-| Header lines | current backend, model and base, the last result, a token-load warning at 80 percent |
-| Official Claude API | switch |
+| Header lines | selected backend, model and base, the last result, a token-load warning at 80 percent |
+| ⚠ Left in the global files … | shown only when an earlier version left items there: their names and how to remove them |
+| Official Claude API | select |
 | Console API Credit | full session or hybrid, their models, Copy new-session command, the `cc-ask` items, set and remove the key |
 | Local Engines | LM Studio, Strata and oMLX with `(serving)` or `(stopped)`; under oMLX its three tier models, any note from discovery, and two copy items (Claude Code, Codex); Model, Server, Context / compaction, and Copy new-session command (LM Studio, Strata) |
-| Custom endpoint | switch, models, Copy new-session command, set and remove the endpoint |
+| Custom endpoint | select, models, Copy new-session command, set and remove the endpoint |
 | Check status now | runs detection again |
-| Tools & History | live token load, Restore backup (the 10 newest of the 20 kept), Open settings.json, Open log, install the CLI shortcuts |
+| Tools & History | live token load, Open settings.json (in your text editor), Open log, install the CLI shortcuts |
 | Start at login (`SMAppService`), Quit | |
 
 The oMLX copy items write the session profile and put the same line `local command` prints on
@@ -396,9 +477,11 @@ action runs it shows `hourglass`.
 `claude-switch help` prints this (the Korean UI language prints it in Korean):
 
 ```
-  status [--json]                  current backend + detection
+  status [--json]                  selected backend, backend of plain `claude`, detection
   list                             supported backends
-  switch <kind> [--model id|auto]  global switch (official|console|hybrid|lmstudio|strata|custom|omlx)
+  switch <kind> [--model id|auto]  select the backend `run` starts
+                                   (official|console|hybrid|lmstudio|strata|custom|omlx)
+  run [<kind>] [-- claude args]    start claude on the selected backend, or on <kind>
   ask [-s <session-id>] "<prompt>" single-shot Console credit call (multi-session safe; alias: cc-ask)
   sessions [--all] [--json]        list Claude Code session IDs for -s
   install-cli                      install cc-ask & claude-switch into ~/.local/bin
@@ -407,8 +490,8 @@ action runs it shows `hourglass`.
   console show | console clear     print status / remove Console API key
   keychain-key                     (claude apiKeyHelper: print Keychain key)
   backend-key omlx|strata|custom --for <base URL>
-                                       (claude apiKeyHelper: print that backend's key from its own file,
-                                        only while that backend's address is <base URL>)
+                                   (claude apiKeyHelper: print that backend's key from its own file,
+                                    only while that backend's address is <base URL>)
   mcp-server                       (claude stdio MCP server for hybrid mode)
   custom set --base URL [--token K] [--model id] [--title NAME]
                                    declare one Anthropic-compatible endpoint
@@ -432,8 +515,6 @@ action runs it shows `hourglass`.
                                    (--window 120k|auto, --sessions N, --wait S, --hard/--soft)
   watch [--minutes N] [--json]     per-session context token load
   statusline                       (claude statusLine hook: stdin JSON -> one line)
-  backups                          backup list
-  restore <file|latest>            restore a backup
 ```
 
 For multi-session setups, `install.sh` (or `claude-switch install-cli`) installs `cc-ask` into `~/.local/bin` so a specific session ID (or unique prefix) can be queried via single-shot Console credit (`-p`) without colliding with sibling sessions:
@@ -458,35 +539,11 @@ Detection, per backend:
 | oMLX | `~/.omlx/settings.json` (host, port, `auth.api_key`, tiers), then `GET /health` and `GET /v1/models/status`; present when that file or `/Applications/oMLX.app` exists |
 | custom | what you declared with `custom set` or the menu, probed live |
 
-## Writing settings.json without losing anything
-
-Claude Code writes the same file, so the editor is defensive. `SettingsEditor.swift`:
-
-| Step | Implementation |
-| --- | --- |
-| 1. Lock | `flock` exclusive on `~/.claude/.ccswitch.lock` |
-| 2. Parse or stop | a file that fails to parse is refused, never repaired |
-| 3. Merge | only the `env` keys in `MANAGED_KEYS` are added or removed |
-| 4. Race check | the file's mtime is rechecked, up to 3 attempts, because Claude Code may have written it in between |
-| 5. Backup | a copy goes to `~/Library/Application Support/ClaudeAPISwitch/backups`, the 20 newest are kept |
-| 6. Atomic replace | temp file in the same directory, `fsync`, POSIX `rename` |
-| 7. Read back and verify | every key that should be set, and every key that should be gone; a mismatch copies the backup back and throws |
-
-The guard, run against a truncated file:
-
-```
-$ claude-switch switch custom   # settings.json holds truncated JSON
-settings.json is not valid JSON: refusing to modify
-(exit code 1)
-
-settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6fb453d971ef4f34621
-```
-
 ## Secrets
 
 | Rule | Where |
 | --- | --- |
-| The oMLX key, and a Strata or custom endpoint key, are not copied into `settings.json` or a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind> --for <base URL>`, which reads the key from that backend's own file when asked and prints it only while that backend's address is still the `--for` URL. An LM Studio token you stored is written into `settings.json` and the profile | `sessionCredential`, `backendKey` |
+| The oMLX key, and a Strata or custom endpoint key, are not copied into a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind> --for <base URL>`, which reads the key from that backend's own file when asked and prints it only while that backend's address is still the `--for` URL. An LM Studio token you stored is written into the profile | `sessionCredential`, `backendKey` |
 | The app's own log and config never hold it in plaintext: `logEvent` masks any field whose key contains `token` or `key` | `Core.swift` |
 | Menu and CLI print `first4…last4`, and `****` for keys of 8 characters or fewer | `maskSecret` |
 | The keychain is read once, read-only, to report whether you are logged in; it is never written | `check official`, `gatherStatus` |
@@ -494,20 +551,22 @@ settings.json md5: before=93e6968bdb19c6fb453d971ef4f34621 after=93e6968bdb19c6f
 ## Known limitations
 
 - macOS only. The menu bar is `NSStatusItem` (AppKit); the CLI half has no GUI dependency but still assumes macOS helpers (`security`, `lms`, `SMAppService`).
-- A switch reaches new `claude` processes only. There is no way to change the environment of a process that is already running.
+- A selection applies to sessions started with `claude-switch run`. A running session keeps its backend; restart it to change it.
+- `claude` without options, the IDE extensions and the Claude desktop app do not follow the selection unless you set them up as in "Programs that start `claude`".
 - The resident KV budget is parsed from the Strata engine's log format. Other engines get the model-window and cold-read bounds only, and the app says `engine residency not measured` instead of estimating.
 - Context-window truth depends on the endpoint reporting `meta.n_ctx`. An endpoint that does not is warned about, and no window is published for it.
 - Claude Code merges a session profile over your global settings key by key. The profile blanks every managed key it does not set, but other `env` keys of your own stay in effect.
 - Codex sessions are offered for oMLX only; the other backends have not had a Codex turn run against them.
-- An LM Studio token you stored is still written into `settings.json` and the session profile.
+- An LM Studio token you stored is still written into the session profile.
 - A `.app` bundle is ad-hoc signed. Gatekeeper complains, and there is no notarization.
 - The Strata instance JSON format is reverse-engineered from files on disk; an app update can change it and detection will fail.
 
 ## Tests
 
-`TESTING.md` records what was run and where: Mac Studio against the real
-`settings.json` (backup, switch, real local response, restore), a clean macOS VM
-against fake `lms` and echo fixtures, and the GUI driven by menu clicks.
+`TESTING.md` records what was run and where: Mac Studio against real local servers, a clean
+macOS VM against fake `lms` and echo fixtures, and the GUI driven by menu clicks.
+`tests/probe_global_files_untouched.sh` runs `switch`, `profile` and `run` for every backend against
+a fixture folder and fails when a global file changes.
 `tests/echo_server.py` is the Anthropic-compatible fixture the suite uses; it is also
 the quickest way to try a switch without a real model.
 
@@ -516,8 +575,9 @@ the quickest way to try a switch without a real model.
 | File | Contents |
 | --- | --- |
 | `docs/01_findings.md` | the measurements the design rests on: where Claude Code reads its endpoint, what each local server actually answers, with the curl sessions that proved it |
-| `docs/02_design.md` | architecture, the safety procedure, the decisions taken and the stage plan |
+| `docs/02_design.md` | architecture, the decisions taken and the stage plan |
 | `docs/04_omlx_codex_local_cli.md` | design of the oMLX backend, the Codex profile and the `local` command group |
+| `docs/05_session_profile_switch.md` | why a switch writes no global file, the measured settings precedence, and the leftovers of earlier versions (in Korean) |
 | `TESTING.md` | the executed test record and how to repeat it |
 | `SECURITY.md` | what the binary touches, and how secrets are handled |
 | `docs/assets/` | `menu.png` (the menu before a click), `switched.png` (the menu after one click), `demo.gif` (the same click, recorded). All three were captured on macOS 27 against an isolated instance whose `CLAUDE_CONFIG_DIR` was a fixture directory, with the English UI strings selected |
