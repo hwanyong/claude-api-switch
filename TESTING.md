@@ -362,7 +362,7 @@ exited 0 with that build.
 ## P. 2026-12-16, one argument parser for every subcommand (card k47)
 
 Run on the Mac Studio with Claude Code 2.1.350: `zsh tests/probe_cli_args.sh` with a build of
-fb7161c and a build of card k47, 83 calls on each, one `tests/mock_strata_models.py` as Strata, the
+fb7161c and a build of card k47, 90 calls on each, one `tests/mock_strata_models.py` as Strata, the
 Console base on a port nothing listens on. `tests/probe_strata_serving.sh` gave the three failure
 conditions of `profile strata`.
 
@@ -373,16 +373,20 @@ conditions of `profile strata`.
 | unknown kind on `switch`, `models`, `check`, `profile`, `backend-key`; `console nosuch`; an unknown command | exit 2, usage on stdout (`backend-key`: on stderr) | exit 64, `unknown kind: …` or `unknown subcommand: …` on stderr with the candidates |
 | `switch unknown`, `models official`, `backend-key official` | exit 1 (`unsupported target`, `not serving`, `no key source`) | exit 64, a kind the command does not take |
 | `profile strata --tool --model` | exit 2, `bad --tool: --model` on stdout | exit 64, on stderr |
+| a valued flag followed by a flag name: `switch strata --model --no-autostart`, `profile strata --model --statusline` | exit 0, the flag name taken as the model id (`선택 완료 → Strata · --no-autostart`; the profile written) | exit 64, `--model needs a value` |
+| `ask -s --json`, `local status --kind --json` | `ask`: exit 1, the Console key missing (`--json` taken as the session); `local status`: exit 64, `unknown kind: --json` | exit 64, JSON error document `-s needs a value` / `--kind needs a value` |
+| `switch strata --model=--x`, `switch strata --model -1` | `=`-form not read (the model id left from the call before); `-1` taken | `--x` taken; `-1` taken |
 | `--json` with a usage error, on `status`, `sessions`, `watch`, `ask` | `status`, `sessions`, `watch`: the normal JSON, exit 0; `ask`: a line on stderr | one JSON error document on stdout, exit 64 |
-| stdout of the 28 calls with `--json` or `--format json` | - | every one parses with `python3 -m json.tool` |
-| stdout of the normal calls, the two builds compared | - | the same for every command but `help` (its text lists the new flags) |
+| stdout of the 30 calls with `--json` or `--format json` | - | every one parses with `python3 -m json.tool` |
+| stdout of the normal calls, the two builds compared (`elapsed_ms` and time stamps replaced) | - | the same for every command but `help` (its text lists the new flags) |
 | `profile strata`: no instance file / nothing listening / `profiles/claude` is a file | exit 1, `cannot write profile (backend not serving?)` on stdout, all three | exit 66 `not installed or not declared` / 69 `not serving at …` / 73 `cannot write …/strata.json`, on stderr |
 | `help` | exit 2 | exit 0 |
 
 Broken on purpose: a build whose parser takes any `BackendKind` value, and whose `profile` prints
 the old message for every failure. `switch unknown` went back to exit 1 `unsupported target: unknown`,
 `models official` to an `absent` failure, and the three `profile strata` conditions to the one old
-message with exit 1.
+message with exit 1. A build whose valued flag takes any next word again selected `Strata ·
+--no-autostart` with exit 0 for `switch strata --model --no-autostart`.
 
 With the k47 build, `probe_keychain_tokens.sh`, `probe_global_files_untouched.sh`,
 `probe_file_modes.sh`, `probe_profile_dir.sh`, `probe_key_binding.sh`, `probe_backend_key.sh` and

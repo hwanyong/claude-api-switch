@@ -510,7 +510,8 @@ oMLX 의 복사 항목은 세션 프로필을 쓰고 `local command` 가 출력�
 오류(없는 명령 · 하위 명령 · 플래그, 값이 빠진 값 플래그, 그 명령이 받지 않는 kind, 남는 인자)는
 종료 코드 64 로 끝나고 stderr 에 한 줄을 낸다. `--json` 을 받는 명령(`local command` 는
 `--format json`)은 대신 stdout 에 JSON 오류 문서 하나를 낸다(`ok: false`, `error.code: "usage"`).
-값 플래그는 `--flag=value` 로도 받는다. `ask` 에서 `-` 로 시작하는 질문 낱말은 `--` 뒤에 둔다. 이
+값 플래그는 `--flag=value` 로도 받는다. 값 플래그는 `--` 나 그 명령의 플래그 이름을 값으로 받지 않는다
+(`switch strata --model --no-autostart` 는 사용법 오류다). 그런 값은 `=` 뒤에 적는다. `ask` 에서 `-` 로 시작하는 질문 낱말은 `--` 뒤에 둔다. 이
 목록의 kind 이름은 `BackendKind` 의 case 에서 만든다. `profile` · `models` · `check` 는 백엔드가 없음
 (종료 코드 66)과 응답 없음(69)을 서로 다른 stderr 줄로 내고, `profile` 은 프로필을 쓸 수 없음(73)도
 따로 낸다. 종료 코드는 `local` 명령들의 것과 같다.

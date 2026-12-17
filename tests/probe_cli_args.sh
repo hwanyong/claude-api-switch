@@ -31,6 +31,9 @@ row "list unknown flag" 0 list --bogus
 row "switch strata" 0 switch strata --no-autostart
 row "switch unknown flag" 0 switch strata --bogus
 row "switch --model without value" 0 switch strata --model
+row "switch --model followed by a flag" 0 switch strata --model --no-autostart
+row "switch --model=--x" 0 switch strata --no-autostart --model=--x
+row "switch --model -1" 0 switch strata --no-autostart --model -1
 row "switch unknown kind" 0 switch nosuch
 row "switch kind unknown" 0 switch unknown
 row "run strata -- --version" 0 run strata -- --version
@@ -46,6 +49,7 @@ row "check unknown kind" 0 check nosuch
 row "profile strata" 0 profile strata
 row "profile unknown flag" 0 profile strata --bogus
 row "profile --model without value" 0 profile strata --model
+row "profile --model followed by a flag" 0 profile strata --model --statusline
 row "profile unknown kind" 0 profile nosuch
 row "profile --tool value not a flag" 0 profile strata --tool --model
 row "policy" 0 policy
@@ -56,6 +60,7 @@ row "policy unknown kind --json" 1 policy nosuch --json
 row "ask -l" 0 ask -l
 row "ask unknown flag --json" 1 ask --bogus --json
 row "ask -s without value --json" 1 ask --json -s
+row "ask -s followed by --json" 1 ask -s --json
 row "sessions --json" 1 sessions --json
 row "sessions unknown flag --json" 1 sessions --bogus --json
 row "sessions --limit without value --json" 1 sessions --json --limit
@@ -83,6 +88,7 @@ row "local status --json" 1 local status --json
 row "local status unknown flag --json" 1 local status --bogus --json
 row "local status --kind without value --json" 1 local status --json --kind
 row "local status unknown kind --json" 1 local status --kind nosuch --json
+row "local status --kind followed by --json" 1 local status --kind --json
 row "local command strata json" 1 local command strata --format json
 row "local command unknown flag json" 1 local command strata --format json --bogus
 row "local command --model without value json" 1 local command strata --format json --model
@@ -148,7 +154,7 @@ for r in $ROWS; do
 done
 
 echo
-echo "stdout diff of every call (work folder, port and time stamps replaced):"
+echo "stdout diff of every call (work folder, port, time stamps and elapsed_ms replaced):"
 for i in $(seq 1 $n); do
   for L in a b; do
     # JSONSerialization without .sortedKeys writes keys in a different order in each process.
@@ -156,7 +162,7 @@ for i in $(seq 1 $n); do
 t=open(sys.argv[1]).read()
 try: print(json.dumps(json.loads(t), sort_keys=True, indent=1, ensure_ascii=False))
 except ValueError: sys.stdout.write(t)' $T/$L/out/$i.out |
-      sed "s#$T/$L#<T>#g; s#$P#<P>#g; s#\"generated_at\": \"[^\"]*\"#\"generated_at\": <time>#" > $T/$L/out/$i.norm
+      sed "s#$T/$L#<T>#g; s#$P#<P>#g; s#\"generated_at\": \"[^\"]*\"#\"generated_at\": <time>#; s#\"elapsed_ms\": [0-9]*#\"elapsed_ms\": <ms>#" > $T/$L/out/$i.norm
   done
   if ! cmp -s $T/a/out/$i.norm $T/b/out/$i.norm; then
     echo "--- differs: $(cat $T/a/out/$i.name)"

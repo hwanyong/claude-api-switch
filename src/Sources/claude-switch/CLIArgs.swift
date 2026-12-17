@@ -149,6 +149,14 @@ struct ArgSpec {
     /// Added to the "unexpected argument" error.
     var extraHint: String? = nil
 
+    /// True when `word` is `--` or names one of this command's flags (`--x=v` by its `--x`). A valued
+    /// flag does not take such a word as its value: `--model --no-autostart` lacks the model id. A
+    /// value that has to look like a flag goes after `=` (`--model=--x`).
+    func names(_ word: String) -> Bool {
+        let head = word.split(separator: "=", maxSplits: 1).first.map(String.init) ?? word
+        return word == "--" || valued.contains(head) || flags.contains(head) || aliases[head] != nil
+    }
+
     /// True when `args` asks for JSON. Read before parsing, so a usage error is a JSON document too.
     func wantsJSON(_ args: [String]) -> Bool {
         let own = Array(args.prefix { $0 != "--" })
@@ -175,7 +183,8 @@ struct ParsedArgs {
 /// Splits `args` by `spec`. A usage error (exit 64) for an unknown flag, a valued flag without
 /// its value, a value on a flag that takes none, `--` where the command takes none, a kind the
 /// command does not take, a missing required kind, and more positionals than the spec allows.
-/// A valued flag takes the next word, or the text after `=` (`--model=x`, `-s=abc`).
+/// A valued flag takes the next word unless that word is `--` or one of the command's flag names
+/// (`ArgSpec.names`), or the text after `=` (`--model=x`, `-s=abc`, `--model=--x`).
 func parseArgs(_ args: [String], _ spec: ArgSpec) throws(SessionFailure) -> ParsedArgs {
     var out = ParsedArgs()
     var i = 0
@@ -203,7 +212,9 @@ func parseArgs(_ args: [String], _ spec: ArgSpec) throws(SessionFailure) -> Pars
                 out.values[name] = String(raw[raw.index(after: eq)...])
                 continue
             }
-            guard i < args.count else { throw SessionFailure(.usage, "\(written) needs a value") }
+            guard i < args.count, !spec.names(args[i]) else {
+                throw SessionFailure(.usage, "\(written) needs a value")
+            }
             out.values[name] = args[i]
             i += 1
             continue

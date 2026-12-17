@@ -585,7 +585,8 @@ let STRINGS: [String: (String, String)] = [
 
     A usage error (unknown command or flag, a flag without its value, a kind the command does not
     take) exits 64 with one line on stderr; with --json (local command: --format json) stdout holds
-    one JSON error document instead. A valued flag also takes --flag=value.
+    one JSON error document instead. A valued flag also takes --flag=value; a value that is one of
+    the command's flag names goes only after =.
     """, """
     claude-switch: Claude Code API 스위치 (메뉴바 앱 CLI 모드)
 
@@ -636,6 +637,7 @@ let STRINGS: [String: (String, String)] = [
 
     사용법 오류(없는 명령·플래그, 값이 빠진 값 플래그, 그 명령이 받지 않는 kind)는 종료 코드 64 로
     끝나고 stderr 에 한 줄을 낸다. --json(local command 는 --format json)이면 대신 stdout 에 JSON
-    오류 문서 하나를 낸다. 값 플래그는 --flag=value 로도 받는다.
+    오류 문서 하나를 낸다. 값 플래그는 --flag=value 로도 받는다. 그 명령의 플래그 이름과 같은 값은
+    = 뒤에만 적는다.
     """),
 ]

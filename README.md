@@ -529,7 +529,8 @@ one parser reads it for every subcommand. A usage error (unknown command, subcom
 valued flag without its value, a kind the command does not take, an extra argument) exits 64 with
 one line on stderr. A command that takes `--json` (`local command`: `--format json`) prints one
 JSON error document on stdout instead (`ok: false`, `error.code: "usage"`). A valued flag also
-takes `--flag=value`. For `ask`, a prompt word that starts with `-` goes after `--`. The kind lists
+takes `--flag=value`. It does not take `--` or one of the command's flag names as its value
+(`switch strata --model --no-autostart` is a usage error); such a value goes after `=`. For `ask`, a prompt word that starts with `-` goes after `--`. The kind lists
 in this text come from the cases of `BackendKind`. `profile`, `models` and `check` report an absent
 backend (exit 66) and one that does not serve (exit 69) as different lines on stderr, and `profile`
 reports a profile it cannot write (exit 73): the exit codes of the `local` group.
