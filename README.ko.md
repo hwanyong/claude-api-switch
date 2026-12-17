@@ -80,16 +80,17 @@ env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEF
 전환은 **새로 시작하는** `claude` 프로세스에만 적용된다. 이미 실행 중인 세션은 시작할 때의
 환경을 유지한다. 메뉴 머리줄이 그 사실을 적는다.
 
-## 하이브리드 모드: `console_analyze` 가 읽는 파일
+## 하이브리드 모드: `console_analyze` 가 보내는 것
 
-`console_analyze` 호출에 적힌 파일은 Console API 로 전송되므로, 서버는 세션 작업 폴더 아래의
-파일만 읽는다. 다음 경우에는 호출을 도구 오류로 거절하고 아무것도 보내지 않는다.
+`console_analyze` 는 파일을 읽지 않는다. `files` 인자가 없고, 그 인자를 준 호출은 JSON-RPC 오류
+`-32602` 로 거절되며 아무것도 보내지 않는다. 서버는 받은 `prompt` 텍스트만 Console API 로 보내므로,
+보낼 수 있는 내용은 Claude 가 Read 도구로 읽을 수 있는 것과 같고 그 범위는 Claude Code 의 권한
+규칙이 정한다. 밖으로 나가면 안 되는 파일은 `settings.json` 의 `permissions.deny` 에
+`Read(<패턴>)` 으로 적는다.
 
-- 작업 폴더가 홈 폴더이거나 그 위의 폴더다.
-- 경로가 작업 폴더 밖을 가리킨다. symlink 와 `..` 를 거친 경로도 같다.
-- 알려진 비밀 파일이다. 예: `~/.ssh` · `~/.aws` 안의 파일, `.env`, `*.pem`, `id_*`.
+대가는 파일 내용이 전송 전에 메인 세션의 문맥을 거친다는 것이다.
 
-전체 목록과 이 규칙이 막지 못하는 경우는 [SECURITY.md](SECURITY.md#console_analyze-file-scope) 에 있다.
+규칙과 한계는 [SECURITY.md](SECURITY.md#console_analyze-input) 에 있다.
 
 ## 컨텍스트 정책
 

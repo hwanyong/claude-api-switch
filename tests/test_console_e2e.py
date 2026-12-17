@@ -8,6 +8,8 @@ BIN = os.path.join(ROOT, "src", ".build", "release", "claude-switch")
 SECRET = "sk-ant-api03-unitTestSecretKeyValue9999"
 
 class StrictAnthropicMock(BaseHTTPRequestHandler):
+    posts = []  # request bodies of POST /v1/messages that were accepted
+
     def do_GET(self):
         ver = self.headers.get("anthropic-version")
         key = self.headers.get("x-api-key")
@@ -43,6 +45,7 @@ class StrictAnthropicMock(BaseHTTPRequestHandler):
         n = int(self.headers.get("content-length", 0))
         req = json.loads(self.rfile.read(n) or b"{}")
         if self.path.startswith("/v1/messages") and ver and key == SECRET:
+            StrictAnthropicMock.posts.append(req)
             body = json.dumps({
                 "id": "msg_test", "type": "message", "role": "assistant",
                 "model": req.get("model", "claude-fable-5-2"),
@@ -188,6 +191,7 @@ def main():
         sample_file = os.path.join(tmp, "sample.swift")
         with open(sample_file, "w") as f:
             f.write("let answer = 42\n")
+        base_posts = len(StrictAnthropicMock.posts)
 
         rpc_lines = "\n".join([
             json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}),
@@ -195,20 +199,29 @@ def main():
             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
             json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
                 "name": "console_analyze",
-                "arguments": {"prompt": "Review sample", "files": [sample_file]}
+                "arguments": {"prompt": "Review sample\nlet answer = 42\n"}
             }}),
             json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
                 "name": "console_models", "arguments": {}
             }}),
+            json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
+                "name": "console_analyze",
+                "arguments": {"prompt": "Review sample", "files": [sample_file]}
+            }}),
         ]) + "\n"
-        # console_analyze reads only under the server's working directory.
+        # console_analyze sends the text it is given and reads no file: `files` is refused.
         mcp_out = run(["mcp-server"], stdin_text=rpc_lines, cwd=tmp)
         mcp_msgs = [json.loads(line) for line in mcp_out.strip().split("\n") if line.strip()]
-        assert len(mcp_msgs) == 4, mcp_msgs
+        assert len(mcp_msgs) == 5, mcp_msgs
         assert mcp_msgs[1]["result"]["tools"][0]["name"] == "console_analyze"
+        assert "files" not in mcp_msgs[1]["result"]["tools"][0]["inputSchema"]["properties"], mcp_msgs[1]
         assert not mcp_msgs[2]["result"]["isError"], mcp_msgs[2]
         assert "console-credit · model=claude-fable-5-2" in mcp_msgs[2]["result"]["content"][0]["text"]
         assert "claude-fable-5-2" in mcp_msgs[3]["result"]["content"][0]["text"]
+        assert mcp_msgs[4]["error"]["code"] == -32602, mcp_msgs[4]
+        # Only the text call reached the Console API; the call with `files` sent nothing.
+        sent = StrictAnthropicMock.posts[base_posts:]
+        assert len(sent) == 1 and "let answer = 42" in sent[0]["messages"][0]["content"], sent
 
         hyb_prof_out = run(["profile", "hybrid"])
         assert "--mcp-config" in hyb_prof_out, hyb_prof_out

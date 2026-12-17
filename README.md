@@ -86,16 +86,17 @@ env keys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEF
 A switch applies to **new** `claude` processes. A session that is already running
 keeps the environment it started with; the menu says so in its header.
 
-## Hybrid mode: which files `console_analyze` reads
+## Hybrid mode: what `console_analyze` sends
 
-The files named in a `console_analyze` call go to the Console API, so the server reads only files
-under the session's working directory. It refuses the call, and sends nothing, when:
+`console_analyze` reads no file. It has no `files` argument, and a call that passes one fails with
+JSON-RPC error `-32602` and sends nothing. The server sends the `prompt` text it is given to the
+Console API, so what can be sent is what Claude can read with its Read tool, and Claude Code's
+permission rules decide that: add `Read(<pattern>)` entries to `permissions.deny` in your
+`settings.json` for the files that must not leave the machine.
 
-- the working directory is the home folder or a folder above it,
-- a path leads outside the working directory, also through a symlink or `..`,
-- a file is a known secret, such as anything in `~/.ssh` or `~/.aws`, `.env`, `*.pem` or `id_*`.
+The cost is that a file's text passes through the main session's context before it is sent.
 
-The full list and its limits are in [SECURITY.md](SECURITY.md#console_analyze-file-scope).
+The rules and their limits are in [SECURITY.md](SECURITY.md#console_analyze-input).
 
 ## The context policy
 

@@ -2,7 +2,6 @@ import Foundation
 
 let MCP_SERVER_NAME = "console-credit"
 let MANAGED_MCP_ARG = "mcp-server"
-private let MAX_MCP_FILE_BYTES = 1_500_000
 
 private func mcpWrite(_ obj: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.withoutEscapingSlashes]) else { return }
@@ -23,18 +22,13 @@ private func mcpToolDefinitions() -> [[String: Any]] {
     return [
         [
             "name": "console_analyze",
-            "description": "Delegate token-heavy code review, refactoring drafts, test generation, or multi-file analysis to Anthropic Console API credits so the main OAuth session preserves its quota and context window. Pass local paths in 'files' so this server reads them directly from disk.",
+            "description": "Delegate token-heavy code review, refactoring drafts, test generation, or multi-file analysis to Anthropic Console API credits so the main OAuth session preserves its quota. This server reads no files: put the text to analyze in 'prompt', for example what you read with the Read tool, so Claude Code's permission rules decide which files can be sent.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
                     "prompt": [
                         "type": "string",
-                        "description": "Task instructions, review checklist, or generation request."
-                    ],
-                    "files": [
-                        "type": "array",
-                        "items": ["type": "string"],
-                        "description": "Optional file paths read directly from disk and attached as context. Only files under the workspace (the server's working directory) are read. The call fails and nothing is sent when a path leads outside it (also through a symlink), when the workspace is the home folder or above it, or when a file is a known secret (~/.ssh, ~/.aws, .env, *.pem, id_* and the like)."
+                        "description": "Task instructions, review checklist, or generation request, followed by the text to analyze. The whole text is sent to the Console API as given."
                     ],
                     "system": [
                         "type": "string",
@@ -74,101 +68,6 @@ private func pickHybridModel(explicit: String?, cfg: StoreConfig, backend: Backe
     return backend.models.first?.id ?? "claude-sonnet-4-6"
 }
 
-// MARK: - console_analyze file scope
-//
-// The workspace is the server's working directory. A file is read only when the workspace is below
-// the home folder or apart from it, the file lies under the workspace after realpath(3), and it is
-// not a known secret. Folders are compared by device and inode, so another spelling of the same
-// folder (letter case, firmlink) does not pass. SECURITY.md "console_analyze file scope" lists the
-// same rules.
-
-/// Folders under the home folder whose contents are credentials.
-private let SECRET_HOME_DIRS = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".config/gh",
-                                ".config/gcloud", "Library/Keychains"]
-/// File names that hold credentials wherever they are, in lower case.
-private let SECRET_NAMES: Set<String> = [".env", ".envrc", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
-                                         ".htpasswd", ".credentials.json", "credentials", "credentials.json",
-                                         "credentials.toml", "secrets.json", "secrets.toml", "secrets.yaml",
-                                         "secrets.yml"]
-private let SECRET_SUFFIXES = [".pem", ".key", ".p8", ".p12", ".pfx", ".ppk", ".jks", ".keystore",
-                               ".keychain", ".keychain-db"]
-/// `.env.<x>` files that by convention hold no values.
-private let ENV_TEMPLATES: Set<String> = [".env.example", ".env.sample", ".env.template"]
-
-private struct FileID: Equatable {
-    let device: dev_t
-    let inode: ino_t
-}
-
-/// Identity of the file or folder `path` leads to; nil when there is none.
-private func fileID(_ path: String) -> FileID? {
-    var info = stat()
-    guard stat(path, &info) == 0 else { return nil }
-    return FileID(device: info.st_dev, inode: info.st_ino)
-}
-
-/// realpath(3): every symlink and `..` resolved; nil when the path does not exist.
-private func canonicalPath(_ path: String) -> String? {
-    guard let resolved = realpath(path, nil) else { return nil }
-    defer { free(resolved) }
-    return String(cString: resolved)
-}
-
-/// The absolute `path` followed by each folder above it, up to `/`.
-private func selfAndAncestors(_ path: String) -> [String] {
-    var chain = [path]
-    var current = path as NSString
-    while current.isAbsolutePath && current.length > 1 {
-        current = current.deletingLastPathComponent as NSString
-        chain.append(current as String)
-    }
-    return chain
-}
-
-private func isSecretName(_ name: String) -> Bool {
-    let n = name.lowercased()
-    if n.hasPrefix(".env.") { return !ENV_TEMPLATES.contains(n) }
-    return n.hasPrefix("id_") || SECRET_NAMES.contains(n) || SECRET_SUFFIXES.contains { n.hasSuffix($0) }
-}
-
-/// Why no file may be read from `workspace`; nil when it can be a scope.
-private func workspaceRefusal(_ workspace: String) -> String? {
-    guard let root = fileID(workspace) else { return "the workspace cannot be checked" }
-    let home = canonicalPath(Paths.home) ?? Paths.home
-    // The data volume leads to the same home folder by a second path (firmlink).
-    let homeAndAbove = selfAndAncestors(home) + selfAndAncestors("/System/Volumes/Data" + home)
-    guard homeAndAbove.contains(where: { fileID($0) == root }) else { return nil }
-    return "the workspace \(workspace) is the home folder or above it; start the session in a project folder"
-}
-
-/// Why the file opened at the canonical `path`, asked for as `asked`, must not be read; nil when it
-/// may. `info` is fstat(2) of the open descriptor, so it describes the file that would be read.
-private func fileRefusal(asked: String, path: String, info: stat, workspace: String) -> String? {
-    let folders = selfAndAncestors(path).dropFirst().compactMap { fileID($0) }
-    guard let root = fileID(workspace), folders.contains(root) else {
-        return "resolves to \(path), outside the workspace \(workspace)"
-    }
-    // The app's own folder and the files below also hold keys (SECURITY.md "What the binary touches").
-    let secretDirs = SECRET_HOME_DIRS.map { Paths.home + "/" + $0 } + [Paths.appSupport, Paths.strataInstances]
-    if let dir = secretDirs.first(where: { fileID($0).map(folders.contains) == true }) {
-        return "resolves to \(path), inside the credential folder \(dir)"
-    }
-    let secretFiles = [Paths.claudeJson, Paths.settings, Paths.codexHome + "/auth.json", Paths.omlxSettings,
-                       Paths.home + "/.docker/config.json"]
-    let id = FileID(device: info.st_dev, inode: info.st_ino)
-    if secretFiles.contains(where: { fileID($0) == id }) {
-        return "resolves to \(path), a settings file that can hold a key"
-    }
-    // A second hard link can name a credential file from inside the workspace.
-    if info.st_mode & S_IFMT == S_IFREG && info.st_nlink > 1 {
-        return "resolves to \(path), a file with more than one hard link"
-    }
-    if [asked, path].contains(where: { isSecretName(($0 as NSString).lastPathComponent) }) {
-        return "resolves to \(path), a file name used for secrets"
-    }
-    return nil
-}
-
 private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isError: Bool) {
     guard let key = readConsoleKey(), !key.isEmpty else {
         return (T("note.console.nokey"), true)
@@ -178,67 +77,17 @@ private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isErr
         return ("missing required 'prompt' string", true)
     }
 
-    // Every file is opened, checked and read before any request: one refusal ends the call.
-    let rawFiles = (args["files"] as? [String]) ?? []
-    let cwd = FileManager.default.currentDirectoryPath
-    let workspace = canonicalPath(cwd) ?? cwd
-    let scopeRefusal = rawFiles.isEmpty ? nil : workspaceRefusal(workspace)
-    var sections: [String] = []
-    var refusals: [String] = []
-    var totalBytes = 0
-    for rawPath in rawFiles {
-        if let reason = scopeRefusal {
-            refusals.append("refused \"\(rawPath)\": \(reason)")
-            continue
-        }
-        let full = rawPath.hasPrefix("/") ? rawPath : (workspace as NSString).appendingPathComponent(rawPath)
-        // O_NOFOLLOW_ANY: a symlink put into the resolved path afterwards makes open(2) fail.
-        let path = canonicalPath(full)
-        let fd = path.map { open($0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY) } ?? -1
-        defer { if fd >= 0 { close(fd) } }
-        var info = stat()
-        guard let path, fd >= 0, fstat(fd, &info) == 0 else {
-            sections.append("<file path=\"\(rawPath)\" error=\"unreadable_or_missing\" />")
-            continue
-        }
-        if let reason = fileRefusal(asked: rawPath, path: path, info: info, workspace: workspace) {
-            refusals.append("refused \"\(rawPath)\": \(reason)")
-            continue
-        }
-        guard info.st_mode & S_IFMT == S_IFREG, 
-              let d = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data() else {
-            sections.append("<file path=\"\(rawPath)\" error=\"unreadable_or_missing\" />")
-            continue
-        }
-        if totalBytes + d.count > MAX_MCP_FILE_BYTES {
-            sections.append("<file path=\"\(rawPath)\" skipped=\"exceeded_1.5MB_attachment_budget\" />")
-            continue
-        }
-        guard let text = String(data: d, encoding: .utf8) else {
-            sections.append("<file path=\"\(rawPath)\" skipped=\"binary_or_non_utf8\" />")
-            continue
-        }
-        totalBytes += d.count
-        sections.append("<file path=\"\(rawPath)\">\n\(text)\n</file>")
-    }
-    guard refusals.isEmpty else {
-        return ((["console_analyze sent nothing."] + refusals).joined(separator: "\n"), true)
-    }
-
     let cfg = Store.load()
     let b = discoverConsole(cfg: cfg)
     let chosenModel = pickHybridModel(explicit: args["model"] as? String, cfg: cfg, backend: b)
     let maxTok = min(max((args["max_tokens"] as? Int) ?? 8192, 64), 32768)
-
-    sections.append(prompt)
-    let fullPrompt = sections.joined(separator: "\n\n")
 
     let base = Paths.consoleBase.hasSuffix("/") ? String(Paths.consoleBase.dropLast()) : Paths.consoleBase
     let url = base + "/v1/messages"
     var bodyObj: [String: Any] = [
         "model": chosenModel,
         "max_tokens": maxTok,
-        "messages": [["role": "user", "content": fullPrompt]]
+        "messages": [["role": "user", "content": prompt]]
     ]
     if let sys = args["system"] as? String, !sys.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         bodyObj["system"] = sys
@@ -271,7 +120,7 @@ private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isErr
     let outTok = (usage?["output_tokens"] as? Int) ?? 0
     let actualModel = (respObj["model"] as? String) ?? chosenModel
     logEvent("mcp.analyze.ok", ["model": actualModel, "in_tokens": inTok,
-                                "out_tokens": outTok, "files": rawFiles.count])
+                                "out_tokens": outTok])
 
     let footer = "\n\n---\n[\(MCP_SERVER_NAME) · model=\(actualModel) · in=\(inTok) out=\(outTok) tokens]"
     return (outText + footer, false)
@@ -324,6 +173,12 @@ func mcpServerMain() -> Int32 {
             let params = (req["params"] as? [String: Any]) ?? [:]
             let name = (params["name"] as? String) ?? ""
             let args = (params["arguments"] as? [String: Any]) ?? [:]
+            // The server reads no files. A caller that still passes `files` gets an error instead of
+            // a call that silently drops them, so it cannot believe the files were analyzed.
+            if name == "console_analyze", args.keys.contains("files") {
+                mcpError(id: reqId, code: -32602, message: "console_analyze takes no 'files' argument and reads no files; put the text to analyze in 'prompt'")
+                continue
+            }
             let res: (text: String, isError: Bool)
             switch name {
             case "console_analyze": res = handleConsoleAnalyze(args)
