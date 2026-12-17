@@ -41,7 +41,9 @@ PROMPT="Reply with the single word: pong"
 fails=0
 check() { if (( $2 == 0 )); then echo "PASS  $1"; else echo "FAIL  $1"; (( fails++ )); fi; }
 free_pct() { memory_pressure -Q | sed -n 's/.*free percentage: //p'; }
-oget() { curl -s -m10 -H "Authorization: Bearer $OKEY" $OMLX$1; }
+# The key goes to curl on stdin (-H @-), so it is not in the argument list `ps` shows.
+okey() { print -r -- "Authorization: Bearer $OKEY"; }
+oget() { okey | curl -s -m10 -H @- $OMLX$1; }
 omlx_loaded() {  # model ids oMLX holds, helper engines (size 0) left out
   oget /v1/models/status | python3 -I -c 'import json,sys
 try: d=json.load(sys.stdin)
@@ -80,7 +82,7 @@ print(json.load(open(fs[-1])).get("log","") if fs else "")')
 }
 load() {
   case $KIND in
-    omlx) curl -s -m900 -X POST -H "Authorization: Bearer $OKEY" $OMLX/v1/models/$MODEL/load ;;
+    omlx) okey | curl -s -m900 -X POST -H @- $OMLX/v1/models/$MODEL/load ;;
     lmstudio) $LMS load $MODEL -y 2>&1 | tail -2 ;;
     strata) sapi /api/native/operations '{"kind":"load","args":{"model":"'$MODEL'"}}' | head -c 300; echo
       local i; for i in {1..120}; do   # engine_ready_s of a Qwen4 instance is up to 960 s
@@ -90,7 +92,7 @@ load() {
 }
 unload() {
   case $KIND in
-    omlx) curl -s -m120 -X POST -H "Authorization: Bearer $OKEY" $OMLX/v1/models/$MODEL/unload ;;
+    omlx) okey | curl -s -m120 -X POST -H @- $OMLX/v1/models/$MODEL/unload ;;
     lmstudio) $LMS unload $MODEL 2>&1 | tail -1 ;;
     strata) local id; for id in $(strata_instances | awk '$1!="<no"{print $1}'); do sapi /api/native/instances/$id/unload '{}' 120 | head -c 200; echo; done ;;
   esac
