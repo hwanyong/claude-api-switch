@@ -86,7 +86,7 @@ A2 를 적용하면 이 영향이 없어진다.
 | 메뉴의 명령 복사, `profile <kind>` | 이미 전달 | hybrid 만 전달 | 옵션 순서를 고쳐야 한다(5.5) | `Engine.swift:748` |
 | `local run <kind>` | 이미 전달 | 쓰지 않음 | 바뀌는 것이 없다 | `LocalCLI.swift:431` |
 | `claude --bg`, `claude agents` | 가능 | 가능 | 실측에서 모의 서버 요청 4건이 모두 프로필의 주소 · 키였고 MCP 서버가 1회 시작했다 | 실측, [agent view](https://code.claude.com/docs/en/agent-view) |
-| `uk run`(uhd-kanban) | 가능 | 불가 | `.uhd-kanban/config.json` 의 `run.settings`, 또는 `profiles.v2.json` 의 `models.<이름>.settings` 에 프로필 경로를 적는다. hybrid 는 쓸 수 없다 | uhd-kanban `SKILL.md`, `lib/*.mjs` 에 `mcp-config` 0건 |
+| `uk run`(uhd-kanban) | 가능 | 불가 | `.uhd-kanban/config.json` 의 `run.settings`, 또는 `profiles.json` 의 `models.<이름>.settings` 에 프로필 경로를 적는다. hybrid 는 쓸 수 없다 | uhd-kanban `SKILL.md`, `lib/*.mjs` 에 `mcp-config` 0건 |
 | VS Code 확장 | 래퍼로 가능(미실행) | 래퍼로 가능(미실행) | 전용 설정이 없다. `claudeCode.claudeProcessWrapper` 에 래퍼 실행 파일을 지정하거나, `claudeCode.useTerminal` 을 켠다 | [VS Code settings](https://code.claude.com/docs/en/vs-code-settings), 확장 2.1.351 의 `extension.js` 에 `--settings` 0건 |
 | JetBrains 플러그인 | 가능(미실행) | 가능(미실행) | 설정 「Claude command」 에 `claude-switch run --` 을 적는다 | [JetBrains](https://code.claude.com/docs/en/jetbrains) |
 | Claude desktop 앱의 Code 탭 | 문서에 방법 없음 | 문서에 방법 없음 | 아래 문단 | [Desktop](https://code.claude.com/docs/en/desktop) |
