@@ -507,12 +507,14 @@ func selectBackend(_ kind: BackendKind, model: String? = nil, autoStart: Bool = 
     if let worst = warnings.first(where: { $0.level == .danger }) ?? warnings.first(where: { $0.level == .caution }) {
         warning += "\n⚠ " + worst.text
     }
-    return storeSelection(src.backend, warning: warning)
+    return storeSelection(src.backend, warning: warning, tiers: profile.tiers)
 }
 
 /// Stores `b.kind` as the selection and reports it with the command that uses it. The first
 /// selection also says what it does not change and how to make `claude` follow it.
-private func storeSelection(_ b: Backend, warning: String) -> SwitchResult {
+/// `tiers` are the tier models the session profile requests (oMLX); when they differ the
+/// notice names each tier's model, as the session requests it (card k54).
+private func storeSelection(_ b: Backend, warning: String, tiers: TierModels? = nil) -> SwitchResult {
     let isFirst = Store.load().selected == nil
     Store.setSelected(b.kind)
     let cfg = Store.load()
@@ -521,7 +523,10 @@ private func storeSelection(_ b: Backend, warning: String) -> SwitchResult {
     }
     let chosen = selectedBackend(cfg: cfg, discovered: [b])
     logEvent("switch.ok", ["to": b.kind.rawValue, "base": b.base ?? "", "model": chosen.model ?? ""])
-    let model = b.kind == .official ? "" : " · \(chosen.model ?? "auto")"
+    var model = b.kind == .official ? "" : " · \(chosen.model ?? "auto")"
+    if let t = tiers, Set([t.opus, t.sonnet, t.haiku]).count > 1 {
+        model = " · opus=\(t.opus), sonnet=\(t.sonnet), haiku=\(t.haiku)"
+    }
     let next = T("switch.run") + (isFirst ? "\n" + T("switch.first") : "")
     return SwitchResult(ok: true, message: T("switch.ok") + " → \(b.title)" + model + warning + "\n" + next)
 }

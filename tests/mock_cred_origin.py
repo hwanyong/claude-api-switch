@@ -15,6 +15,8 @@ POST /v1/messages answers 401 without a key from the keys file (in x-api-key or 
 text turn, streamed when the request asks for it.
 With the environment variable MOCK_MODELS_KEYED=1 GET /v1/models answers 401 without a key from the keys
 file too, as a Strata engine does (card k51: the key of an instance file is told from a stale one by it).
+With the environment variable MOCK_LOG_MODEL=1 the log line of each POST /v1/messages ends with
+` model=<the model of the request body>` (card k54: the model a session asks for).
 """
 import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +35,7 @@ omlx = {path: open(os.path.join(here, name)).read() for path, name in [
 omlx_ids = [m["id"] for m in json.loads(omlx["/v1/models/status"])["models"]]
 lock = threading.Lock()
 models_keyed = os.environ.get("MOCK_MODELS_KEYED") == "1"
+log_model = os.environ.get("MOCK_LOG_MODEL") == "1"
 
 
 def origin(value, prefix=""):
@@ -52,10 +55,11 @@ def origin(value, prefix=""):
 
 
 class H(BaseHTTPRequestHandler):
-    def record(self):
+    def record(self, model=None):
         line = (f"{server_name} {self.command} {self.path} "
                 f"x-api-key={origin(self.headers.get('x-api-key'))} "
-                f"authorization={origin(self.headers.get('authorization'), 'Bearer ')}\n")
+                f"authorization={origin(self.headers.get('authorization'), 'Bearer ')}"
+                f"{' model=' + model if model and log_model else ''}\n")
         with lock, open(log_path, "a") as f:
             f.write(line)
 
@@ -86,12 +90,12 @@ class H(BaseHTTPRequestHandler):
         self.send(404, "{}")
 
     def do_POST(self):
-        self.record()
         raw = self.rfile.read(int(self.headers.get("content-length") or 0))
         try:
             req = json.loads(raw)
         except ValueError:
             req = {}
+        self.record(req.get("model") if self.path.startswith("/v1/messages") else None)
         if not self.path.startswith("/v1/messages"):
             return self.send(404, "{}")
         if not self.keyed():
