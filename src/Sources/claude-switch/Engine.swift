@@ -282,7 +282,8 @@ private func rewriteCommands(_ kind: BackendKind) -> String {
 /// `endpoint` (`endpointMatches`), so a key the user changed together with the address is not
 /// sent to the address a profile was written for (card k30):
 /// - omlx: `auth.api_key` of `~/.omlx/settings.json`, when its connect address is `endpoint`.
-/// - strata: `api_key` of the instance file whose `http://host:port` is `endpoint`.
+/// - strata: `api_key` of the instance file whose `http://host:port` is `endpoint`; when several
+///   files name it, the one whose key the engine accepts (`liveStrataInstance`, card k51).
 /// - custom: the Keychain item `ClaudeAPISwitch.custom` (`custom set --token`), when the base URL
 ///   declared with `custom set` is `endpoint`.
 /// - lmstudio: the Keychain item `ClaudeAPISwitch.lmstudio`, when `endpoint` is
@@ -310,10 +311,13 @@ func backendKey(_ kind: BackendKind, for endpoint: String?) throws(BackendKeyRef
         key = s.key
     case .strata:
         let insts = strataInstances()
-        guard let inst = insts.first(where: { endpointMatches(endpoint, base: $0.base) }) else {
+        let named = insts.filter { endpointMatches(endpoint, base: $0.base) }
+        guard let first = named.first else {
             throw mismatch(insts.isEmpty ? "no instance file" : insts.map(\.base).joined(separator: ", "))
         }
-        key = inst.apiKey
+        // One file names the key without a request. Several files for the address (a file left
+        // by an engine that did not unload) are told apart by the engine, as `discoverStrata` does.
+        key = named.count == 1 ? first.apiKey : (liveStrataInstance(among: named)?.inst ?? first).apiKey
     case .custom:
         guard let c = Store.load().custom, !c.base.isEmpty else { throw mismatch("not declared") }
         guard endpointMatches(endpoint, base: c.base) else { throw mismatch(c.base) }

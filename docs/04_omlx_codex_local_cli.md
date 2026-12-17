@@ -142,7 +142,7 @@ The key is read at the moment it is needed and is written nowhere by claude-swit
   | kind | Key printed | Source of the address it is compared with |
   | --- | --- | --- |
   | `omlx` | `auth.api_key` | the connect address of `~/.omlx/settings.json` (`server.host`, `server.port`, `tls.enabled`) |
-  | `strata` | `api_key` of the instance file whose `http://host:port` matches, not the first instance in port order | every file in the instance folder |
+  | `strata` | `api_key` of the instance file whose `http://host:port` matches, not the first instance in port order. When several files match (a file left by an engine that did not unload keeps the port a later load reuses), the file whose key the engine accepts on `GET /v1/models`, the choice `discoverStrata` makes (`liveStrataInstance`, card k51); with one matching file no request is sent; when no key is accepted, the first file in port, then path order | every file in the instance folder |
   | `custom` | the Keychain item `ClaudeAPISwitch.custom` (`custom set --token`, card k46) | `custom set`'s `--base` |
   | `lmstudio` | the Keychain item `ClaudeAPISwitch.lmstudio` (card k46) | `http://127.0.0.1:<port>` for each port LM Studio's discovery tries: the `lms server status` port, the server config port, 1234 |
 

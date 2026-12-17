@@ -43,7 +43,21 @@ func strataInstances() -> [StrataInstance] {
         // model_name may be "id" or have an alias list elsewhere; keep as-is.
         out.append(inst)
     }
-    return out.sorted { $0.port < $1.port }
+    return out.sorted { ($0.port, $0.path) < ($1.port, $1.path) }
+}
+
+/// The instance of `insts` whose key the engine accepts, with the models it lists: the first, in
+/// `insts` order, for which GET /v1/models answers 200. Strata writes a new key to a new instance
+/// file at every load and removes the file at unload, so a file left behind by an engine that
+/// ended without unloading keeps the `port` a later load reuses (card k51). The file whose key
+/// the engine accepts is the one of the running engine; the order of the files cannot tell.
+/// `discoverStrata` and `backendKey` both pick an instance with this function.
+func liveStrataInstance(among insts: [StrataInstance]) -> (inst: StrataInstance, models: [ModelInfo])? {
+    for inst in insts {
+        let r = fetchModels(base: inst.base, token: inst.apiKey.isEmpty ? nil : inst.apiKey)
+        if r.ok { return (inst, r.models) }
+    }
+    return nil
 }
 
 /// A token that is not a key, sent to a backend that has none. LM Studio's server accepts any
@@ -63,20 +77,15 @@ func discoverStrata() -> Backend {
     var b = Backend(kind: .strata, title: T("menu.strata"))
     let insts = strataInstances()
     b.present = !insts.isEmpty
-    for inst in insts {
-        let base = inst.base
-        let r = fetchModels(base: base, token: inst.apiKey.isEmpty ? nil : inst.apiKey)
-        if r.ok {
-            b.serving = true
-            b.base = base
-            b.token = inst.apiKey
-            b.models = r.models
-            // prefer model listed in instance file, else first
-            let hit = r.models.first { $0.id == inst.modelName || $0.aliases.contains(inst.modelName) }
-            b.model = hit?.id ?? (inst.modelName.isEmpty ? r.models.first?.id : inst.modelName)
-            if let ctx = hit?.ctx { b.notes.append("ctx \(ctx)") }
-            break
-        }
+    if let (inst, models) = liveStrataInstance(among: insts) {
+        b.serving = true
+        b.base = inst.base
+        b.token = inst.apiKey
+        b.models = models
+        // prefer model listed in instance file, else first
+        let hit = models.first { $0.id == inst.modelName || $0.aliases.contains(inst.modelName) }
+        b.model = hit?.id ?? (inst.modelName.isEmpty ? models.first?.id : inst.modelName)
+        if let ctx = hit?.ctx { b.notes.append("ctx \(ctx)") }
     }
     if b.present && !b.serving {
         b.notes.append(T("note.strata.down"))

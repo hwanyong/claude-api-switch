@@ -13,6 +13,8 @@ GET /health, /v1/models/status and /api/status answer with the oMLX responses in
 only with a key from the keys file, as oMLX does); GET /v1/models lists `mock-model` and those models;
 POST /v1/messages answers 401 without a key from the keys file (in x-api-key or as Bearer), else one
 text turn, streamed when the request asks for it.
+With the environment variable MOCK_MODELS_KEYED=1 GET /v1/models answers 401 without a key from the keys
+file too, as a Strata engine does (card k51: the key of an instance file is told from a stale one by it).
 """
 import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +32,7 @@ omlx = {path: open(os.path.join(here, name)).read() for path, name in [
     ("/api/status", "mock_omlx_api_status.json")]}
 omlx_ids = [m["id"] for m in json.loads(omlx["/v1/models/status"])["models"]]
 lock = threading.Lock()
+models_keyed = os.environ.get("MOCK_MODELS_KEYED") == "1"
 
 
 def origin(value, prefix=""):
@@ -76,6 +79,8 @@ class H(BaseHTTPRequestHandler):
         if path in omlx:
             return self.send(200, omlx[path]) if self.keyed() else self.send(401, '{"error":"unauthorized"}')
         if path.startswith("/v1/models"):
+            if models_keyed and not self.keyed():
+                return self.send(401, '{"error":"unauthorized"}')
             data = [{"id": i, "object": "model", "meta": {"n_ctx": 200000}} for i in ["mock-model"] + omlx_ids]
             return self.send(200, json.dumps({"object": "list", "data": data}))
         self.send(404, "{}")
