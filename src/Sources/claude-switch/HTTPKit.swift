@@ -104,6 +104,25 @@ func probeMessages(base: String, token: String?, model: String?, timeout: TimeIn
     return (false, r.status, (r.error ?? "http \(r.status)") + (msg.isEmpty ? "" : ": \(msg)"))
 }
 
+/// GET /api/v0/models on LM Studio (answers without a loaded model). The window of a model
+/// is `loaded_context_length` when the model is loaded, else `max_context_length`: the loaded
+/// value is the one the server enforces. /v1/models of LM Studio carries neither field.
+func fetchLMStudioWindows(base: String, token: String?, timeout: TimeInterval = 3) -> [String: Int] {
+    var headers: [String: String] = [:]
+    if let t = token, !t.isEmpty { headers["Authorization"] = "Bearer \(t)" }
+    let r = httpRequest(base + "/api/v0/models", headers: headers, timeout: timeout)
+    guard r.status == 200,
+          let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any],
+          let arr = obj["data"] as? [[String: Any]] else { return [:] }
+    var out: [String: Int] = [:]
+    for m in arr {
+        guard let id = m["id"] as? String,
+              let ctx = (m["loaded_context_length"] as? Int) ?? (m["max_context_length"] as? Int) else { continue }
+        out[id] = ctx
+    }
+    return out
+}
+
 /// GET /v1/models/status on oMLX. Only chat models are kept: `model_type` llm or vlm,
 /// `is_hidden` false. `ctx` is the configured `max_context_window`, which /v1/models does
 /// not report; that list also carries the `claude-*` aliases and non-chat entries.

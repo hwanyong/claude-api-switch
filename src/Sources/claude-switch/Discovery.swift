@@ -458,7 +458,12 @@ func discoverLMStudio(cfg: StoreConfig) -> Backend {
             b.serving = true
             b.base = base
             b.token = token
-            b.models = r.models
+            let windows = fetchLMStudioWindows(base: base, token: token)
+            b.models = r.models.map { m in
+                var m = m
+                if m.ctx == nil { m.ctx = windows[m.id] }
+                return m
+            }
             b.model = cfg.modelFor?["lmstudio"] ?? r.models.first?.id
             break
         }
