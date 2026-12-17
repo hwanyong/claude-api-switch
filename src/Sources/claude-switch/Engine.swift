@@ -157,30 +157,29 @@ struct SessionCredential {
 /// the key the backend's discovery used (`Backend.token`).
 /// - console: the managed helper `keychain-key` (`endpoint` is not passed to it).
 /// - omlx: the managed helper `backend-key omlx --for <endpoint>`.
-/// - strata, custom with a key: the managed helper `backend-key <kind> --for <endpoint>`; the key
-///   stays in the backend's own file (Strata's instance file, claude-switch's config.json), and
-///   `backend-key` prints it only while that kind is still configured with `endpoint` (card k30).
-/// - strata, custom without a key: the placeholder token, so no credential of another source
-///   is sent to that server (card k26 c8).
-/// - lmstudio: its discovered token, the placeholder unless the user stored one.
+/// - strata, custom, lmstudio with a key: the managed helper `backend-key <kind> --for <endpoint>`;
+///   the key stays where it is kept (Strata's instance file; the Keychain for custom and LM Studio,
+///   card k46), and `backend-key` prints it only while that kind is still configured with
+///   `endpoint` (card k30).
+/// - strata, custom, lmstudio without a key: the placeholder token, so no credential of another
+///   source is sent to that server (card k26 c8). LM Studio's discovery reports the placeholder
+///   as its token when none is stored.
 /// - official, hybrid: neither (subscription login).
 /// A session profile writes a nil helper as "": a profile without the key inherits the global
 /// apiKeyHelper (one an older claude-switch left there would send the Console key to the session's
 /// server, and a hybrid session would pay with it instead of the subscription). Card k26 ran Claude Code 2.1.346:
 /// "" sent no x-api-key, the same as no helper anywhere.
 func sessionCredential(_ kind: BackendKind, endpoint: String, discoveredToken: String?) -> SessionCredential {
-    let hasKey = discoveredToken?.isEmpty == false
+    let hasKey = discoveredToken?.isEmpty == false && discoveredToken != placeholderToken(for: kind)
     let backendKeyHelper = [selfExe(), BACKEND_KEY_HELPER_ARG, kind.rawValue, BACKEND_KEY_FOR_ARG, endpoint]
     switch kind {
     case .console:
         return SessionCredential(helper: consoleKeyHelper(), token: nil)
     case .omlx:
         return SessionCredential(helper: backendKeyHelper, token: nil)
-    case .strata, .custom:
+    case .strata, .custom, .lmstudio:
         guard hasKey else { return SessionCredential(helper: nil, token: placeholderToken(for: kind)) }
         return SessionCredential(helper: backendKeyHelper, token: nil)
-    case .lmstudio:
-        return SessionCredential(helper: nil, token: hasKey ? discoveredToken : placeholderToken(for: kind))
     default:
         return SessionCredential(helper: nil, token: nil)
     }
@@ -284,7 +283,10 @@ private func rewriteCommands(_ kind: BackendKind) -> String {
 /// sent to the address a profile was written for (card k30):
 /// - omlx: `auth.api_key` of `~/.omlx/settings.json`, when its connect address is `endpoint`.
 /// - strata: `api_key` of the instance file whose `http://host:port` is `endpoint`.
-/// - custom: the token declared with `custom set`, when its base URL is `endpoint`.
+/// - custom: the Keychain item `ClaudeAPISwitch.custom` (`custom set --token`), when the base URL
+///   declared with `custom set` is `endpoint`.
+/// - lmstudio: the Keychain item `ClaudeAPISwitch.lmstudio`, when `endpoint` is
+///   `http://127.0.0.1:<port>` of a port LM Studio's discovery tries (`lmPortCandidates`).
 /// `endpoint` nil is the form written before card k30 (`backend-key <kind>`): refused for
 /// every kind, so a profile or settings.json written by an older claude-switch sends no key
 /// until it is written again.
@@ -315,7 +317,13 @@ func backendKey(_ kind: BackendKind, for endpoint: String?) throws(BackendKeyRef
     case .custom:
         guard let c = Store.load().custom, !c.base.isEmpty else { throw mismatch("not declared") }
         guard endpointMatches(endpoint, base: c.base) else { throw mismatch(c.base) }
-        key = c.token
+        key = readKeychainKey(.custom)
+    case .lmstudio:
+        let bases = lmPortCandidates().map { "http://127.0.0.1:\($0)" }
+        guard bases.contains(where: { endpointMatches(endpoint, base: $0) }) else {
+            throw mismatch(bases.joined(separator: ", "))
+        }
+        key = readKeychainKey(.lmstudio)
     default:
         throw BackendKeyRefusal(message: "\(name): no key source")
     }
@@ -517,7 +525,7 @@ private func storeSelection(_ b: Backend, warning: String) -> SwitchResult {
 /// `console clear` and the menu item: a selection that needs the key goes back to official.
 func clearConsoleKey() {
     if [.console, .hybrid].contains(Store.load().selectedKind) { _ = selectBackend(.official) }
-    deleteConsoleKey()
+    deleteKeychainKey(.console)
     Store.setModel(kind: "console", model: nil)
     Store.setModel(kind: "hybrid", model: nil)
     invalidateConsoleCache()
@@ -634,7 +642,7 @@ func writeProfileFile(kind: BackendKind, model: String?, statusLine: Bool? = nil
     doc["_ccswitch"] = meta
 
     let path = Paths.profileDir(.claude) + "/" + kind.rawValue + ".json"
-    // Owner-only from the first byte: an lmstudio profile holds the token the user stored.
+    // Owner-only from the first byte (`atomicWrite`).
     guard jsonWrite(path, doc) else { return nil }
     logEvent("profile.write", ["kind": kind.rawValue, "model": sel ?? "",
                                "compact_window": pol.compactWindow ?? 0,

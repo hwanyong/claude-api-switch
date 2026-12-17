@@ -143,7 +143,8 @@ The key is read at the moment it is needed and is written nowhere by claude-swit
   | --- | --- | --- |
   | `omlx` | `auth.api_key` | the connect address of `~/.omlx/settings.json` (`server.host`, `server.port`, `tls.enabled`) |
   | `strata` | `api_key` of the instance file whose `http://host:port` matches, not the first instance in port order | every file in the instance folder |
-  | `custom` | the token declared with `custom set` | its `--base` |
+  | `custom` | the Keychain item `ClaudeAPISwitch.custom` (`custom set --token`, card k46) | `custom set`'s `--base` |
+  | `lmstudio` | the Keychain item `ClaudeAPISwitch.lmstudio` (card k46) | `http://127.0.0.1:<port>` for each port LM Studio's discovery tries: the `lms server status` port, the server config port, 1234 |
 
   Comparison: scheme and host lowercased, the scheme's default port written out (80, 443), a
   trailing `/` removed; the path is compared, query and user info are not. The `--for` URL may
@@ -659,12 +660,11 @@ profile comes from:
 
 | Backend | `secret.by` | `files[].holds_secret` |
 | --- | --- | --- |
-| `omlx`, and `strata` or `custom` with a key | `apiKeyHelper` (Codex: `model_providers.ccswitch-omlx.auth`), helper `claude-switch backend-key <kind> --for <base URL>`, resolved at run time | `false` |
-| `strata` or `custom` without a key | `null`; the profile holds a placeholder token that is the kind's name, not a key | `false` |
-| `lmstudio` with a token the user stored | `env ANTHROPIC_AUTH_TOKEN`, resolved at write time | `true` |
+| `omlx`, and `strata`, `custom` or `lmstudio` with a key | `apiKeyHelper` (Codex: `model_providers.ccswitch-omlx.auth`), helper `claude-switch backend-key <kind> --for <base URL>`, resolved at run time | `false` |
+| `strata`, `custom` or `lmstudio` without a key | `null`; the profile holds a placeholder token that is the kind's name, not a key | `false` |
 
-An LM Studio token the user stored is still written into the profile.
-Moving it to `backend-key` is remaining work.
+Since card k46 the custom key and the LM Studio token are in the Keychain, and an LM Studio
+profile with a stored token carries the `backend-key lmstudio` helper like the other kinds.
 
 ### 4.5.4 `local run`
 

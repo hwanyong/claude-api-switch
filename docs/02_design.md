@@ -28,7 +28,7 @@ A profile is the settings file written for one backend, `<AppSupport>/profiles/c
 
 | Profile | `env` |
 | --- | --- |
-| LM Studio | `ANTHROPIC_BASE_URL=http://127.0.0.1:<measured port>`, `ANTHROPIC_AUTH_TOKEN` the stored token or `lmstudio`, five model keys, `CLAUDE_CODE_ATTRIBUTION_HEADER=0` |
+| LM Studio | `ANTHROPIC_BASE_URL=http://127.0.0.1:<measured port>`, five model keys, `CLAUDE_CODE_ATTRIBUTION_HEADER=0`; a stored token through `apiKeyHelper`, else `ANTHROPIC_AUTH_TOKEN=lmstudio` |
 | Strata | same shape, with the address and model id from `native-instances/*.json`; the key through `apiKeyHelper` |
 | custom | the address and model id you declared with `custom set` or the menu; the key through `apiKeyHelper` |
 | oMLX | [04_omlx_codex_local_cli.md](04_omlx_codex_local_cli.md) 4.3.6 |
@@ -90,7 +90,8 @@ Card k45 removed the write path to both global files; see
 - The menu copies the command (`Copy new-session command`), and `profile <kind>` prints it.
 - `status` reports `selected` (what `run` starts) and `current` (what `claude` without options
   uses, read from the global files) separately.
-- The profile is written `0600`: it can hold an LM Studio token the user stored.
+- The profile is written `0600`. It holds no key: every stored key is read by an `apiKeyHelper`
+  command (card k46).
 - Claude Code merges the `env` of `--settings` over the global one key by key (2.2), and uses only
   the last `--settings` of a command line, so `run` refuses a second one.
 

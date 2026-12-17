@@ -194,7 +194,7 @@ func printSessionTable(_ rows: [SessionRecord], showProject: Bool) {
 // MARK: - Fast zero-network Console profile & claude binary lookup
 
 func ensureFastConsoleProfile(modelOverride: String?) -> (ok: Bool, pathOrError: String) {
-    guard let key = readConsoleKey(), !key.isEmpty else {
+    guard let key = readKeychainKey(.console), !key.isEmpty else {
         return (false, T("note.console.nokey"))
     }
     let cfg = Store.load()

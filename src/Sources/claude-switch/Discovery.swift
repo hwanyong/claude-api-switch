@@ -93,13 +93,14 @@ func discoverCustom(cfg: StoreConfig) -> Backend {
     var b = Backend(kind: .custom, title: T("menu.custom"))
     guard let c = cfg.custom, !c.base.isEmpty else { return b }
     let base = c.base.hasSuffix("/") ? String(c.base.dropLast()) : c.base
+    let token = readKeychainKey(.custom)
     b.present = true
     b.base = base
-    b.token = c.token
+    b.token = token
     if let t = c.title, !t.isEmpty { b.title = t }
     else if let host = URL(string: base)?.host { b.title = host }
 
-    let r = fetchModels(base: base, token: c.token)
+    let r = fetchModels(base: base, token: token)
     guard r.ok else {
         b.notes.append(r.error ?? "http not ok")
         return b
@@ -326,7 +327,7 @@ func invalidateConsoleCache() {
 
 func discoverConsole(cfg: StoreConfig, forceRefresh: Bool = false) -> Backend {
     var b = Backend(kind: .console, title: T("menu.console"))
-    guard let key = readConsoleKey(), !key.isEmpty else { return b }
+    guard let key = readKeychainKey(.console), !key.isEmpty else { return b }
     let base = Paths.consoleBase.hasSuffix("/") ? String(Paths.consoleBase.dropLast()) : Paths.consoleBase
     b.present = true
     b.base = base
@@ -426,15 +427,21 @@ func lmConfigPort() -> Int? {
     return p
 }
 
-func discoverLMStudio(cfg: StoreConfig) -> Backend {
-    var b = Backend(kind: .lmstudio, title: T("menu.lmstudio"))
-    b.present = lmAppExists() || findLmsBinary() != nil
+/// The ports LM Studio's server may listen on, in the order discovery tries them: the one
+/// `lms server status` reports, the one of its server config, then 1234.
+func lmPortCandidates() -> [Int] {
     var ports: [Int] = []
     if let p = lmStatusPort() { ports.append(p) }
     if let p = lmConfigPort(), !ports.contains(p) { ports.append(p) }
     if !ports.contains(1234) { ports.append(1234) }
+    return ports
+}
 
-    let token = (cfg.lmstudioToken?.isEmpty == false) ? cfg.lmstudioToken : placeholderToken(for: .lmstudio)
+func discoverLMStudio(cfg: StoreConfig) -> Backend {
+    var b = Backend(kind: .lmstudio, title: T("menu.lmstudio"))
+    b.present = lmAppExists() || findLmsBinary() != nil
+    let ports = lmPortCandidates()
+    let token = readKeychainKey(.lmstudio) ?? placeholderToken(for: .lmstudio)
     for port in ports {
         let base = "http://127.0.0.1:\(port)"
         let r = fetchModels(base: base, token: token)

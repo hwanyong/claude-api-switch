@@ -85,13 +85,13 @@ for every kind but `official` (exit code 64).
 | Key in the profile | Local endpoint |
 | --- | --- |
 | `ANTHROPIC_BASE_URL` | endpoint base, no trailing `/v1` |
-| `ANTHROPIC_AUTH_TOKEN` | oMLX, and Strata or a custom endpoint with a key: `""`. LM Studio: the stored token, or `lmstudio`. Strata or custom without a key: a placeholder that is not a key |
+| `ANTHROPIC_AUTH_TOKEN` | oMLX, and Strata, a custom endpoint or LM Studio with a key: `""`. Strata, custom or LM Studio without a key: a placeholder that is not a key (the kind's name) |
 | `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | the selected model id. oMLX: the tier models of its `settings.json` |
 | `CLAUDE_CODE_ATTRIBUTION_HEADER` | `0` (LM Studio's own recommendation) |
 | `ANTHROPIC_API_KEY` | `""`, so a global one is not used |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | the model's real `n_ctx` |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | the derived window with `--hard`, else `""` |
-| `apiKeyHelper` (top-level) | `"<app>" backend-key <kind> --for '<base URL>'` for oMLX, and for Strata or a custom endpoint with a key |
+| `apiKeyHelper` (top-level) | `"<app>" backend-key <kind> --for '<base URL>'` for oMLX, and for Strata, a custom endpoint or LM Studio with a key |
 
 `status` prints both answers: `selected:` is what `claude-switch run` starts, `current:` is what
 `claude` without options uses, read from your global files. `status --json` has the same two as
@@ -318,7 +318,7 @@ The file is a complete Claude Code settings file (`env`, `apiKeyHelper`, `autoCo
 `statusLine`, plus a `_ccswitch` block that records which numbers were used and when). Claude
 Code merges it over your global settings key by key, so the profile writes every managed key it
 does not set as `""`. A global token, model or window therefore does not reach this session. The
-file holds no endpoint key when the backend is oMLX, or Strata or a custom endpoint with a key:
+file holds no endpoint key. For oMLX, and for Strata, a custom endpoint or LM Studio with a key,
 `apiKeyHelper` is `claude-switch backend-key <kind> --for <base URL>`, which reads the key when
 Claude Code asks for it, and gives it only while that backend is still at the profile's base URL.
 After you change the backend's address (`custom set --base`, oMLX's port, another Strata
@@ -420,7 +420,7 @@ serving: 1 models
   echo-model n_ctx=65536
 $ claude-switch custom show
 base: http://127.0.0.1:19423
-token: demo…7890
+token: keychain demo…7890
 model: echo-model
 ```
 
@@ -489,8 +489,8 @@ action runs it shows `hourglass`.
                                    store Console API key in macOS Keychain
   console show | console clear     print status / remove Console API key
   keychain-key                     (claude apiKeyHelper: print Keychain key)
-  backend-key omlx|strata|custom --for <base URL>
-                                   (claude apiKeyHelper: print that backend's key from its own file,
+  backend-key omlx|strata|custom|lmstudio --for <base URL>
+                                   (claude apiKeyHelper: print that backend's key, from its own file or the Keychain,
                                     only while that backend's address is <base URL>)
   mcp-server                       (claude stdio MCP server for hybrid mode)
   custom set --base URL [--token K] [--model id] [--title NAME]
@@ -543,10 +543,12 @@ Detection, per backend:
 
 | Rule | Where |
 | --- | --- |
-| The oMLX key, and a Strata or custom endpoint key, are not copied into a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind> --for <base URL>`, which reads the key from that backend's own file when asked and prints it only while that backend's address is still the `--for` URL. An LM Studio token you stored is written into the profile | `sessionCredential`, `backendKey` |
+| No key is copied into a profile: `apiKeyHelper` (Codex: `auth.command`) runs `claude-switch backend-key <kind> --for <base URL>`, which reads the key when asked (oMLX and Strata: that backend's own file; custom and LM Studio: the Keychain) and prints it only while that backend's address is still the `--for` URL | `sessionCredential`, `backendKey` |
+| The Console key, the custom endpoint key and the LM Studio token are kept in the login Keychain, one generic password each: `ClaudeAPISwitch.console`, `ClaudeAPISwitch.custom`, `ClaudeAPISwitch.lmstudio`. `config.json` holds none of them | `KeychainItem` in `Core.swift` |
+| A `config.json` written by an earlier version can hold `custom.token` and `lmstudioToken`. The next start (app or CLI) writes them to the Keychain, then removes them from `config.json`; if a Keychain write fails, `config.json` is left as it was and the error goes to stderr or to the menu | `Store.migrateTokens` |
 | The app's own log and config never hold it in plaintext: `logEvent` masks any field whose key contains `token` or `key` | `Core.swift` |
 | Menu and CLI print `first4…last4`, and `****` for keys of 8 characters or fewer | `maskSecret` |
-| The keychain is read once, read-only, to report whether you are logged in; it is never written | `check official`, `gatherStatus` |
+| Claude Code's own Keychain item (`Claude Safe Storage`) is read once, read-only, to report whether you are logged in; it is never written | `check official`, `gatherStatus` |
 
 ## Known limitations
 
@@ -557,7 +559,7 @@ Detection, per backend:
 - Context-window truth depends on the endpoint reporting `meta.n_ctx`. An endpoint that does not is warned about, and no window is published for it.
 - Claude Code merges a session profile over your global settings key by key. The profile blanks every managed key it does not set, but other `env` keys of your own stay in effect.
 - Codex sessions are offered for oMLX only; the other backends have not had a Codex turn run against them.
-- An LM Studio token you stored is still written into the session profile.
+- There is no command to store an LM Studio token. One that an earlier version kept in `config.json` is moved to the Keychain.
 - A `.app` bundle is ad-hoc signed. Gatekeeper complains, and there is no notarization.
 - The Strata instance JSON format is reverse-engineered from files on disk; an app update can change it and detection will fail.
 

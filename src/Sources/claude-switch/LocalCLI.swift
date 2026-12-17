@@ -289,7 +289,7 @@ private func backendStatus(_ src: SessionBackend) -> [String: Any] {
                      "available": has] as [String: Any]
     case .custom:
         let has = b.token?.isEmpty == false
-        d["auth"] = ["required": has, "source": has ? "custom.token (claude-switch config.json)" : NSNull(),
+        d["auth"] = ["required": has, "source": has ? "Keychain \(KeychainItem.custom.rawValue)" : NSNull(),
                      "available": true] as [String: Any]
     default:
         d["auth"] = ["required": false, "source": NSNull(), "available": true] as [String: Any]
@@ -467,8 +467,8 @@ private func secretJSON(_ c: PreparedCommand) -> [String: Any] {
 }
 
 /// True when the written Claude Code profile holds a key: a non-empty `ANTHROPIC_AUTH_TOKEN`
-/// other than the kind's placeholder. After card C8 that is only an lmstudio token the user
-/// stored; strata and custom keys are read by `backend-key` (`sessionCredential`).
+/// other than the kind's placeholder. Since card k46 no kind writes one: strata, custom and
+/// lmstudio keys are read by `backend-key` (`sessionCredential`); this reads the written file.
 private func holdsSecret(_ c: PreparedCommand) -> Bool {
     guard c.tool == .claude else { return false }
     let doc = jsonRead(c.profile.path) as? [String: Any]

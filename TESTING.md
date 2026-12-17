@@ -141,7 +141,7 @@ Each variable below replaces one path or address. `Core.swift` `Paths` reads the
 | `CLAUDE_SWITCH_OMLX_HOME` | oMLX's `settings.json` and `logs/server.log` | `~/.omlx` |
 | `CODEX_HOME` | where the Codex profile is written | `~/.codex` |
 | `CLAUDE_SWITCH_STRATA_INSTANCES` | the folder of Strata instance files | `~/.strata/data/native-instances` |
-| `CLAUDE_SWITCH_KEYCHAIN_FILE` | the Keychain item of the Console key, with a file | the login Keychain |
+| `CLAUDE_SWITCH_KEYCHAIN_FILE` | the Keychain items claude-switch keeps, as one JSON object `{"<service>": "<value>"}` (`ClaudeAPISwitch.console`, `.custom`, `.lmstudio`) | the login Keychain |
 | `CLAUDE_SWITCH_CONSOLE_BASE` | the Console API address | `https://api.anthropic.com` |
 
 An empty string is not treated as unset: `CLAUDE_SWITCH_OMLX_HOME=""` makes the path `""`, so give
@@ -163,6 +163,7 @@ folder, and prints no key value.
 | `tests/probe_file_modes.sh` | `zsh tests/probe_file_modes.sh <binary> <label> <empty folder>` | the mode of every file claude-switch wrote and of the two global files |
 | `tests/test_console_e2e.py` | `python3 tests/test_console_e2e.py`, with the executable at `src/.build/release/claude-switch` | the `console`, `hybrid`, `ask` and MCP paths against a mock Console API; `ALL_CONSOLE_E2E_ASSERTIONS_PASSED` and exit 0 |
 | `tests/mock_cred_origin.py` | `python3 -I tests/mock_cred_origin.py <port> <name> <keys file> <log file>` | an Anthropic-compatible mock (also the oMLX GETs) that logs, per request, the name of the key in `x-api-key` and in `Authorization`, `empty`, `none`, or the length of an unknown value; never a value. `POST /v1/messages` answers 401 without a key from the keys file |
+| `tests/probe_keychain_tokens.sh` | `zsh tests/probe_keychain_tokens.sh <binary> <label> <empty folder>` | section O: an earlier `config.json` with both tokens, what is left in it and in the Keychain file after one command; files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set`, `profile` and `switch`; the key name each mock received from a real `claude -p`; a failing Keychain write |
 | `tests/probe_key_binding.sh` | `zsh tests/probe_key_binding.sh <binary> <label> <empty folder>` | section M: two `mock_cred_origin.py` on 127.0.0.1, a real `claude -p` per session, and which key name reached which mock |
 | `tests/mock_omlx.py` | `python3 -I tests/mock_omlx.py <port> <key file>` | serves `GET /health`, `/v1/models/status`, `/api/status` from `tests/mock_omlx_*.json` and answers 400 to the two route probes |
 
@@ -316,6 +317,38 @@ The wrapper script for VS Code in the README was run from a shell with the argum
 passes: exit 0, stdout one JSON document. Not run: the menu bar menu of this build, VS Code,
 JetBrains and Claude desktop. `tests/probe_apikeyhelper.py` was deleted: it tested the saving and
 restoring of the user's `apiKeyHelper` in `settings.json`, which no longer happens.
+
+## O. 2026-12-16, the custom key and the LM Studio token only in the Keychain (card k46)
+
+Run on the Mac Studio with Claude Code 2.1.350 and `zsh tests/probe_keychain_tokens.sh`, once with
+a build of 8e937f6 and once with the build of card k46. The Keychain is the stand-in file
+`CLAUDE_SWITCH_KEYCHAIN_FILE`, outside `<AppSupport>`; LM Studio and the custom endpoint are two
+`tests/mock_cred_origin.py` on 127.0.0.1 with their own random keys, and LM Studio's port comes from
+a stand-in `lms` under `CFFIXED_USER_HOME`.
+
+| Check | 8e937f6 | card k46 |
+| --- | --- | --- |
+| exit code (number of `FAIL` rows) / `PASS` rows | 4 / 8 | 0 / 12 |
+| `config.json` with `lmstudioToken` and `custom.token`, then `status --json` | both stay in `config.json`; no Keychain file | neither in `config.json`; the Keychain file holds both; `custom.base` and `custom.model` kept |
+| files under `<AppSupport>` and `CLAUDE_CONFIG_DIR` that hold a test key after `custom set --token`, `profile` and `switch` for `lmstudio` and `custom` (`grep -r -l -F -f`) | 2: `config.json`, `profiles/claude/lmstudio.json` | 0 |
+| `lmstudio.json` | `apiKeyHelper` `""`, `ANTHROPIC_AUTH_TOKEN` the token | `apiKeyHelper` `backend-key lmstudio --for '<base URL>'`, `ANTHROPIC_AUTH_TOKEN` `""` |
+| real `claude -p --settings <profile>` and `claude-switch run <kind> -- -p`, `lmstudio` | exit 0; `x-api-key` none, `Authorization` the LM Studio key | exit 0; `x-api-key` and `Authorization` both the LM Studio key |
+| the same for `custom` | exit 0; both headers the custom key | exit 0; both headers the custom key |
+| the Keychain file in a folder without write permission, `config.json` with both tokens, `list` | no message | `config.json` unchanged (sha256), one line on stderr naming the item and `config.json`, no key in it; `list` exit 0 |
+| test keys in any output | 0 | 0 |
+
+Claude Code 2.1.350 sends an `apiKeyHelper` value in both `x-api-key` and `Authorization: Bearer`,
+so LM Studio receives its token in `Authorization` as before. LM Studio itself was not run: a
+test against the real server is left to a separate card, one local model service at a time.
+
+Broken on purpose: `sessionCredential` with its old `lmstudio` case (the token in the profile). That
+build gave 1 `FAIL` row, `files holding a test key: 1`, `<AppSupport>/profiles/claude/lmstudio.json`.
+
+`probe_backend_key.sh` gained `lmstudio` rows: the token is printed for the server config port and
+for 1234, refused for another port and for the old form without `--for`. With the k46 build,
+`probe_global_files_untouched.sh`, `probe_file_modes.sh`, `probe_profile_dir.sh`,
+`probe_key_binding.sh`, `probe_backend_key.sh` and `test_console_e2e.py` exited 0; the four shell
+probes write the stand-in Keychain file as a JSON object now.
 
 ## H. 2026-11-18, the images in `docs/assets/`
 

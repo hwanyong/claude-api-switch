@@ -108,8 +108,8 @@ enum Paths {
     static var codexHome: String { codexHomeOverride ?? home + "/.codex" }
     static let consoleBaseOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_CONSOLE_BASE"]
     static var consoleBase: String { consoleBaseOverride ?? "https://api.anthropic.com" }
+    // A JSON object {"<service>": "<value>"} that stands in for the login Keychain (`KeychainItem`).
     static let keychainFileOverride = ProcessInfo.processInfo.environment["CLAUDE_SWITCH_KEYCHAIN_FILE"]
-    static let consoleKeychainService = "ClaudeAPISwitch.console"
 }
 
 /// Every write into <AppSupport> comes through here first, so this is where that folder is
@@ -246,55 +246,77 @@ private func runCaptured(_ launch: String, _ args: [String], input: Data?, timeo
     return res
 }
 
-// MARK: - Keychain (Console API key; never written to settings.json or config.json)
+// MARK: - Keychain (keys and tokens claude-switch stores; never written to a profile or config.json)
 
-func readConsoleKey() -> String? {
+/// The generic password items of the login Keychain claude-switch keeps, one per stored secret:
+/// service = the raw value, account = the user name. `CLAUDE_SWITCH_KEYCHAIN_FILE` replaces the
+/// Keychain with one JSON file keyed by the same service names (`Paths.keychainFileOverride`).
+enum KeychainItem: String {
+    case console = "ClaudeAPISwitch.console"     // Console API key (`console set`)
+    case custom = "ClaudeAPISwitch.custom"       // custom endpoint key (`custom set --token`)
+    case lmstudio = "ClaudeAPISwitch.lmstudio"   // LM Studio API token
+}
+
+private func readKeychainFile(_ path: String) -> [String: String] {
+    (jsonRead(path) as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+}
+
+/// Writes the stand-in file; an empty object removes it, as deleting the last item empties the Keychain.
+private func writeKeychainFile(_ path: String, _ items: [String: String]) -> Bool {
+    guard !items.isEmpty else {
+        try? FileManager.default.removeItem(atPath: path)
+        return !FileManager.default.fileExists(atPath: path)
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: items, options: [.sortedKeys]) else { return false }
+    return atomicWrite(path, data)
+}
+
+func readKeychainKey(_ item: KeychainItem) -> String? {
+    let s: String?
     if let f = Paths.keychainFileOverride {
-        guard let d = FileManager.default.contents(atPath: f),
-              let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !s.isEmpty else { return nil }
-        return s
+        s = readKeychainFile(f)[item.rawValue]
+    } else {
+        var r = runProcess("/usr/bin/security",
+            ["find-generic-password", "-a", NSUserName(), "-s", item.rawValue, "-w"], timeout: 5)
+        if r.code != 0 {
+            r = runProcess("/usr/bin/security", ["find-generic-password", "-s", item.rawValue, "-w"], timeout: 5)
+        }
+        s = r.code == 0 ? r.out : nil
     }
-    let user = NSUserName()
-    var r = runProcess("/usr/bin/security",
-        ["find-generic-password", "-a", user, "-s", Paths.consoleKeychainService, "-w"], timeout: 5)
-    if r.code != 0 {
-        r = runProcess("/usr/bin/security",
-            ["find-generic-password", "-s", Paths.consoleKeychainService, "-w"], timeout: 5)
-    }
-    guard r.code == 0 else { return nil }
-    let s = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-    return s.isEmpty ? nil : s
+    guard let v = s?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
+    return v
 }
 
 /// Pipe add-generic-password through `security -i` stdin so the key never appears in `ps` argv.
-func writeConsoleKey(_ rawKey: String) -> Bool {
+func writeKeychainKey(_ item: KeychainItem, _ rawKey: String) -> Bool {
     let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !key.isEmpty else { return false }
     if let f = Paths.keychainFileOverride {
-        return atomicWrite(f, Data((key + "\n").utf8))
+        var items = readKeychainFile(f)
+        items[item.rawValue] = key
+        return writeKeychainFile(f, items)
     }
     func esc(_ s: String) -> String {
         s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
-    let cmd = "add-generic-password -U -a \"\(esc(NSUserName()))\" -s \"\(esc(Paths.consoleKeychainService))\" -w \"\(esc(key))\"\n"
+    let cmd = "add-generic-password -U -a \"\(esc(NSUserName()))\" -s \"\(esc(item.rawValue))\" -w \"\(esc(key))\"\n"
     guard let input = cmd.data(using: .utf8) else { return false }
     let r = runProcessStdin("/usr/bin/security", ["-i"], input: input, timeout: 5)
     return r.code == 0
 }
 
+/// True when the item is gone afterwards, also when there was none.
 @discardableResult
-func deleteConsoleKey() -> Bool {
+func deleteKeychainKey(_ item: KeychainItem) -> Bool {
     if let f = Paths.keychainFileOverride {
-        try? FileManager.default.removeItem(atPath: f)
-        return !FileManager.default.fileExists(atPath: f)
+        var items = readKeychainFile(f)
+        guard items.removeValue(forKey: item.rawValue) != nil else { return true }
+        return writeKeychainFile(f, items)
     }
-    let r = runProcess("/usr/bin/security",
-        ["delete-generic-password", "-a", NSUserName(), "-s", Paths.consoleKeychainService], timeout: 5)
-    if r.code == 0 { return true }
-    let r2 = runProcess("/usr/bin/security",
-        ["delete-generic-password", "-s", Paths.consoleKeychainService], timeout: 5)
-    return r2.code == 0
+    for args in [["-a", NSUserName(), "-s", item.rawValue], ["-s", item.rawValue]] {
+        _ = runProcess("/usr/bin/security", ["delete-generic-password"] + args, timeout: 5)
+    }
+    return readKeychainKey(item) == nil
 }
 
 // MARK: - shell helper with stdin (for chaining the user's own status line)
@@ -506,8 +528,8 @@ let STRINGS: [String: (String, String)] = [
                                        store Console API key in macOS Keychain
       console show | console clear     print status / remove Console API key
       keychain-key                     (claude apiKeyHelper: print Keychain key)
-      backend-key omlx|strata|custom --for <base URL>
-                                       (claude apiKeyHelper: print that backend's key from its own file,
+      backend-key omlx|strata|custom|lmstudio --for <base URL>
+                                       (claude apiKeyHelper: print that backend's key, from its own file or the Keychain,
                                         only while that backend's address is <base URL>)
       mcp-server                       (claude stdio MCP server for hybrid mode)
       custom set --base URL [--token K] [--model id] [--title NAME]
@@ -547,8 +569,8 @@ let STRINGS: [String: (String, String)] = [
                                        콘솔 API 키를 macOS 키체인에 저장
       console show | console clear     콘솔 API 키 상태 출력 / 삭제
       keychain-key                     (claude apiKeyHelper: 키체인 키 출력)
-      backend-key omlx|strata|custom --for <base URL>
-                                       (claude apiKeyHelper: 그 백엔드 파일의 키 출력.
+      backend-key omlx|strata|custom|lmstudio --for <base URL>
+                                       (claude apiKeyHelper: 그 백엔드의 키를 그 파일이나 키체인에서 출력.
                                         그 백엔드의 주소가 <base URL> 일 때만)
       mcp-server                       (하이브리드 모드용 stdio MCP 서버)
       custom set --base URL [--token K] [--model id] [--title NAME]

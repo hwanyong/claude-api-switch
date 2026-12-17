@@ -19,7 +19,7 @@ rnd() { python3 -I -c 'import secrets;print(secrets.token_hex(12))'; }
 KS=k31-KS-$(rnd) KO=k31-KO-$(rnd) KC=sk-ant-api03-k31-$(rnd)
 printf 'KS\t%s\nKO\t%s\nKC\t%s\n' $KS $KO $KC > $T/keys.tsv
 cut -f2 $T/keys.tsv > $T/keys.only
-print -r -- $KC > $T/kc
+print -r -- '{"ClaudeAPISwitch.console":"'$KC'"}' > $T/kc
 python3 -I $REPO/tests/mock_cred_origin.py $PA A $T/keys.tsv $T/mock.log & MA=$!
 trap "kill $MA 2>/dev/null" EXIT
 sleep 1

@@ -576,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc func doSwitch(_ s: NSMenuItem) {
         guard let k = s.representedObject as? String, let kind = BackendKind(rawValue: k) else { return }
-        if (kind == .console || kind == .hybrid) && readConsoleKey() == nil {
+        if (kind == .console || kind == .hybrid) && readKeychainKey(.console) == nil {
             guard promptAndStoreConsoleKey() else { return }
         }
         runWork { selectBackend(kind) }
@@ -637,7 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Fixed-coordinate container with top clearance so NSAlert's informativeText never overlaps
     /// the top field or caption on macOS Sequoia/Tahoe.
-    private func endpointFields(_ c: CustomEndpoint?)
+    private func endpointFields(_ c: CustomEndpoint?, token: String?)
         -> (NSView, NSTextField, NSSecureTextField, NSTextField) {
         let w: CGFloat = 260
         let box = NSView(frame: NSRect(x: 0, y: 0, width: w, height: 126))
@@ -649,7 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         tokCap.textColor = .secondaryLabelColor
         tokCap.frame = NSRect(x: 0, y: 74, width: w, height: 16)
         let tokenF = NSSecureTextField(frame: NSRect(x: 0, y: 48, width: w, height: 24))
-        tokenF.stringValue = c?.token ?? ""
+        tokenF.stringValue = token ?? ""
 
         let modCap = NSTextField(labelWithString: T("dialog.model"))
         modCap.textColor = .secondaryLabelColor
@@ -663,7 +663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc func doSetEndpoint(_ s: NSMenuItem) {
-        let (box, baseF, tokenF, modelF) = endpointFields(Store.load().custom)
+        let (box, baseF, tokenF, modelF) = endpointFields(Store.load().custom, token: readKeychainKey(.custom))
         let alert = NSAlert()
         if let ic = alertSymbolIcon("network") { alert.icon = ic }
         alert.messageText = T("menu.custom")
@@ -681,12 +681,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             rebuildMenu()
             return
         }
-        var cfg = Store.load()
-        cfg.custom = CustomEndpoint(
-            title: nil, base: base,
-            token: tokenF.stringValue.isEmpty ? nil : tokenF.stringValue,
-            model: modelF.stringValue.isEmpty ? nil : modelF.stringValue)
-        Store.save(cfg)
+        let endpoint = CustomEndpoint(title: nil, base: base,
+                                      model: modelF.stringValue.isEmpty ? nil : modelF.stringValue)
+        if let failure = Store.setCustom(endpoint, token: tokenF.stringValue) {
+            lastResult = "✗ " + failure
+            rebuildMenu()
+            return
+        }
         logEvent("custom.set", ["base": base, "token": tokenF.stringValue,
                                 "model": modelF.stringValue])
         lastResult = "✓ " + T("menu.custom") + ": " + base
@@ -696,9 +697,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc func doClearEndpoint(_ s: NSMenuItem) {
-        var cfg = Store.load()
-        cfg.custom = nil
-        Store.save(cfg)
+        if let failure = Store.setCustom(nil, token: nil) {
+            lastResult = "✗ " + failure
+            rebuildMenu()
+            return
+        }
         logEvent("custom.clear")
         lastResult = "✓ " + T("menu.custom.clear")
         lastGather = nil
@@ -710,7 +713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func promptAndStoreConsoleKey() -> Bool {
         let w: CGFloat = 260
         let box = NSView(frame: NSRect(x: 0, y: 0, width: w, height: 80))
-        let existing = readConsoleKey()
+        let existing = readKeychainKey(.console)
         let keyF = NSSecureTextField(frame: NSRect(x: 0, y: 48, width: w, height: 24))
         keyF.placeholderString = existing.map { maskSecret($0) } ?? "sk-ant-api03-…"
         let modCap = NSTextField(labelWithString: T("dialog.model"))
@@ -734,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         let typedKey = keyF.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typedKey.isEmpty {
-            guard writeConsoleKey(typedKey) else {
+            guard writeKeychainKey(.console, typedKey) else {
                 lastResult = "✗ Keychain write failed"
                 rebuildMenu()
                 return false

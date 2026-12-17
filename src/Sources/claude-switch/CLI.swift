@@ -127,7 +127,7 @@ func cliMain(_ args: [String]) -> Int32 {
         return 0
 
     case MANAGED_KEY_HELPER_ARG:
-        guard let k = readConsoleKey(), !k.isEmpty else { return 1 }
+        guard let k = readKeychainKey(.console), !k.isEmpty else { return 1 }
         print(k)
         return 0
 
@@ -137,7 +137,7 @@ func cliMain(_ args: [String]) -> Int32 {
         let withEndpoint = rest.count == 3 && rest[1] == BACKEND_KEY_FOR_ARG
         guard rest.count == 1 || withEndpoint, let kind = BackendKind(rawValue: rest[0]) else {
             FileHandle.standardError.write(Data(
-                "usage: \(BACKEND_KEY_HELPER_ARG) omlx|strata|custom \(BACKEND_KEY_FOR_ARG) <base URL>\n".utf8))
+                "usage: \(BACKEND_KEY_HELPER_ARG) omlx|strata|custom|lmstudio \(BACKEND_KEY_FOR_ARG) <base URL>\n".utf8))
             return 2
         }
         do throws(BackendKeyRefusal) {
@@ -179,12 +179,12 @@ func cliMain(_ args: [String]) -> Int32 {
                 rawKey = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if let k = rawKey, !k.isEmpty {
-                guard writeConsoleKey(k) else {
+                guard writeKeychainKey(.console, k) else {
                     print("failed to store Console API key in Keychain")
                     return 1
                 }
                 invalidateConsoleCache()
-            } else if readConsoleKey() == nil {
+            } else if readKeychainKey(.console) == nil {
                 print("usage: console set [--key K | --stdin] [--model id|auto]")
                 return 2
             }
@@ -195,7 +195,7 @@ func cliMain(_ args: [String]) -> Int32 {
                     Store.setModel(kind: "console", model: m)
                 }
             }
-            let curKey = readConsoleKey() ?? ""
+            let curKey = readKeychainKey(.console) ?? ""
             logEvent("console.set", ["key": curKey, "model": opt("--model") ?? ""])
             let b = discoverConsole(cfg: Store.load(), forceRefresh: true)
             print("console keychain: \(maskSecret(curKey))  base: \(b.base ?? "")")
@@ -207,7 +207,7 @@ func cliMain(_ args: [String]) -> Int32 {
             }
             return 0
         case "show":
-            guard let k = readConsoleKey(), !k.isEmpty else { print("no console key in Keychain"); return 1 }
+            guard let k = readKeychainKey(.console), !k.isEmpty else { print("no console key in Keychain"); return 1 }
             print("keychain: \(maskSecret(k))")
             print("base: \(Paths.consoleBase)")
             print("model: \(Store.load().modelFor?["console"] ?? "auto")")
@@ -229,16 +229,14 @@ func cliMain(_ args: [String]) -> Int32 {
                 print("usage: custom set --base URL [--token K] [--model id] [--title NAME]"); return 2
             }
             var c = CustomEndpoint(title: opt("--title"),
-                                   base: rawBase.trimmingCharacters(in: .whitespaces),
-                                   token: opt("--token"), model: opt("--model"))
+                                   base: rawBase.trimmingCharacters(in: .whitespaces), model: opt("--model"))
             // Claude Code appends /v1/messages itself, so a trailing /v1 would double it.
             while c.base.hasSuffix("/v1") { c.base = String(c.base.dropLast(3)) }
             if c.base.isEmpty { print("empty --base"); return 2 }
-            var cfg = Store.load()
-            cfg.custom = c
-            Store.save(cfg)
-            logEvent("custom.set", ["base": c.base, "token": c.token ?? "", "model": c.model ?? ""])
-            let b = discoverCustom(cfg: cfg)
+            let token = opt("--token")
+            if let failure = Store.setCustom(c, token: token) { print(failure); return 1 }
+            logEvent("custom.set", ["base": c.base, "token": token ?? "", "model": c.model ?? ""])
+            let b = discoverCustom(cfg: Store.load())
             print("declared: \(b.title) \(b.base ?? "")")
             guard b.serving else { print(T("note.custom.down")); return 1 }
             print("serving: \(b.models.count) models")
@@ -252,13 +250,11 @@ func cliMain(_ args: [String]) -> Int32 {
             // Empty fields are skipped: the menu label and the model are optional.
             if let t = c.title, !t.isEmpty { print("title: \(t)") }
             print("base: \(c.base)")
-            print("token: " + (c.token.map { maskSecret($0) } ?? ""))
+            print("token: " + (readKeychainKey(.custom).map { "keychain " + maskSecret($0) } ?? ""))
             if let m = c.model, !m.isEmpty { print("model: \(m)") }
             return 0
         case "clear":
-            var cfg = Store.load()
-            cfg.custom = nil
-            Store.save(cfg)
+            if let failure = Store.setCustom(nil, token: nil) { print(failure); return 1 }
             logEvent("custom.clear")
             print("cleared")
             return 0

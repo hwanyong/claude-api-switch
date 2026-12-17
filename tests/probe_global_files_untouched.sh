@@ -38,7 +38,7 @@ trap "kill $pids 2>/dev/null" EXIT
 sleep 1
 at() { print -r -- http://127.0.0.1:${PORT[$1]}; }
 
-print -r -- ${KEY[console]} > $T/kc
+print -r -- '{"ClaudeAPISwitch.console":"'${KEY[console]}'"}' > $T/kc
 print -r -- '{"lmstudioToken":"'${KEY[lmstudio]}'"}' > "$APP/config.json"
 print -r -- '{"host":"127.0.0.1","port":'${PORT[strata]}',"api_key":"'${KEY[strata]}'","model_name":"mock-model"}' > $T/strata/s.json
 print -r -- '{"server":{"port":'${PORT[omlx]}'},"auth":{"api_key":"'${KEY[omlx]}'"},"claude_code":{"opus_model":"Qwen4-35B-A3B-oQ8e-mtp","sonnet_model":"Qwen4-35B-A3B-oQ4e-mtp","haiku_model":"Qwen4-35B-A3B-oQ4e-mtp"}}' > $T/omlx/settings.json
@@ -88,7 +88,9 @@ every_kind() {
   row console clear
   [[ $($BIN status --json | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("selected",{}).get("kind"))') == official ]]
   check "console clear while hybrid is selected -> selected is official" $?
-  print -r -- ${KEY[console]} > $T/kc
+  # Only the Console item comes back: the custom and LM Studio items stay in the file.
+  python3 -I -c 'import json,sys
+p,k=sys.argv[1:]; d=json.load(open(p)); d["ClaudeAPISwitch.console"]=k; json.dump(d,open(p,"w"))' $T/kc ${KEY[console]}
 }
 
 echo "## $LABEL"

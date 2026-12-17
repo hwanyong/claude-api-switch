@@ -19,7 +19,7 @@ rnd() { python3 -I -c 'import secrets;print(secrets.token_hex(12))'; }
 TA=k30-TA-$(rnd) TB=k30-TB-$(rnd) K1=k30-K1-$(rnd) K2=k30-K2-$(rnd) KO=k30-KO-$(rnd)
 printf 'TA\t%s\nTB\t%s\nK1\t%s\nK2\t%s\nKO\t%s\n' $TA $TB $K1 $K2 $KO > $T/keys.tsv
 cut -f2 $T/keys.tsv > $T/keys.only
-print -r -- "kc-unused" > $T/kc
+print -r -- '{"ClaudeAPISwitch.console":"kc-unused"}' > $T/kc
 python3 -I $REPO/tests/mock_cred_origin.py $PA A $T/keys.tsv $T/mock.log & MA=$!
 python3 -I $REPO/tests/mock_cred_origin.py $PB B $T/keys.tsv $T/mock.log & MB=$!
 trap "kill $MA $MB 2>/dev/null" EXIT

@@ -81,7 +81,7 @@ private func pickHybridModel(explicit: String?, cfg: StoreConfig, backend: Backe
 }
 
 private func handleConsoleAnalyze(_ args: [String: Any]) -> (text: String, isError: Bool) {
-    guard let key = readConsoleKey(), !key.isEmpty else {
+    guard let key = readKeychainKey(.console), !key.isEmpty else {
         return (T("note.console.nokey"), true)
     }
     guard let prompt = args["prompt"] as? String,
