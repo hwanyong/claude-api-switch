@@ -17,6 +17,8 @@ With the environment variable MOCK_MODELS_KEYED=1 GET /v1/models answers 401 wit
 file too, as a Strata engine does (card k51: the key of an instance file is told from a stale one by it).
 With the environment variable MOCK_LOG_MODEL=1 the log line of each POST /v1/messages ends with
 ` model=<the model of the request body>` (card k54: the model a session asks for).
+With the environment variable MOCK_MODELS_BEARER_ONLY=1 GET /v1/models answers 401 to a key sent in
+`x-api-key` and 200 to the same key sent as Bearer (card k55: the second header of fetchModels).
 """
 import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +38,7 @@ omlx_ids = [m["id"] for m in json.loads(omlx["/v1/models/status"])["models"]]
 lock = threading.Lock()
 models_keyed = os.environ.get("MOCK_MODELS_KEYED") == "1"
 log_model = os.environ.get("MOCK_LOG_MODEL") == "1"
+bearer_only = os.environ.get("MOCK_MODELS_BEARER_ONLY") == "1"
 
 
 def origin(value, prefix=""):
@@ -83,6 +86,9 @@ class H(BaseHTTPRequestHandler):
         if path in omlx:
             return self.send(200, omlx[path]) if self.keyed() else self.send(401, '{"error":"unauthorized"}')
         if path.startswith("/v1/models"):
+            a = self.headers.get("authorization") or ""
+            if bearer_only and not (a.startswith("Bearer ") and a[7:] in keys):
+                return self.send(401, '{"error":"unauthorized"}')
             if models_keyed and not self.keyed():
                 return self.send(401, '{"error":"unauthorized"}')
             data = [{"id": i, "object": "model", "meta": {"n_ctx": 200000}} for i in ["mock-model"] + omlx_ids]

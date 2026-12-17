@@ -169,6 +169,8 @@ folder, and prints no key value.
 | `tests/wait_port.py` | `python3 -I tests/wait_port.py <port>...` | nothing on success (exit 0 once every port accepts a connection on 127.0.0.1). Exit 1 and one stderr line naming each port that did not, after `WAIT_LIMIT_S` (10 seconds). The probe scripts call it after starting a mock in the background, in place of a fixed `sleep` (card k50) |
 | `tests/probe_real_backends.sh` | `zsh tests/probe_real_backends.sh <binary> omlx\|lmstudio\|strata <model id> <empty folder>` | card k49: `switch`, `run <kind> -- -p` and the command `profile <kind>` prints against a **real** server, with the server's own count of requests and loaded models; one `PASS` or `FAIL` row per check, exit code = number of `FAIL` rows. Condition it keeps: one service holds a model at a time (the other two hold none before the run, `memory_pressure -Q` free percentage is printed), and the model is unloaded after the run, also when a check fails. It sends requests to the real oMLX, LM Studio or Strata, so run it only when the user asked for that service |
 | `tests/probe_strata_live_key.sh` | `zsh tests/probe_strata_live_key.sh <binary> <label> <empty folder> [runs]` | card k51: which instance file's key `backend-key strata --for <base URL>` prints when several files name one port, the time it takes (min and max over `runs`) when the engine is live, refuses the connection or does not answer, and which key name `run strata -- -p` sent to the mock. Mocks only: `tests/mock_cred_origin.py` with `MOCK_MODELS_KEYED=1` and `tests/mock_strata_models.py` |
+| `tests/probe_switch_model.sh` | `zsh tests/probe_switch_model.sh <binary> <label> <empty folder>` | card k54: the model `switch <kind>` reports against the model a session started by `run <kind>` asks the mock for, one real `claude -p` per kind. The mock is `tests/mock_cred_origin.py` with `MOCK_LOG_MODEL=1`, which ends the log line of each `POST /v1/messages` with `model=<model of the request body>`. Mocks only; every folder is under the work folder |
+| `tests/probe_models_timeout.sh` | `zsh tests/probe_models_timeout.sh <binary> <label> <empty folder> [runs]` | card k55: exit code and wall time (min and max over `runs`) of `local command strata` and of `backend-key strata --for <URL>` with one or two instance files, against an engine that answers, answers 401, does not answer (`tests/mock_strata_models.py` with a 60 s delay: the connection is accepted, nothing is sent) and a port nothing listens on; then whether `local command strata` lists the models of an engine that answers 401 to `x-api-key` and 200 to Bearer (`tests/mock_cred_origin.py` with `MOCK_MODELS_BEARER_ONLY=1`, together with `MOCK_MODELS_KEYED=1`). The unanswering rows take 5 s per request on a build of card k55 and 15 s per request before it. Mocks only |
 | `tests/mock_lmstudio.py` | `python3 -I tests/mock_lmstudio.py <port> with-window\|without-window` | card k52: an LM Studio-like server. `GET /v1/models` lists `loaded-model` and `idle-model` with no window field; `GET /api/v0/models` lists the same two, with `loaded_context_length` and `max_context_length` for `with-window` and without them for `without-window`. Any other path is 404 |
 | `tests/gen_doc_outputs.sh` | `zsh tests/gen_doc_outputs.sh <binary> write\|check` | section Q: runs the commands whose outputs the documents print and writes them into, or compares them with, the regions between `<!-- generated:ID -->` markers. Exit 0 or 1; `check` prints the `diff` of each region that differs |
 | `tests/splice_doc_outputs.py` | called by `gen_doc_outputs.sh` | the marker handling of that script: `write` replaces each region, `check` diffs it. A marker without a stored output, or a stored output without a marker, exits 1 |
@@ -467,6 +469,29 @@ Results of 2026-12-17 on the build `eabf7eb` plus this card:
 | one generated line of `README.md` changed (`echo-model` to `echo-modelX`) | exit 1, the `diff` of that region; restored, exit 0 |
 | marker id of one region renamed | exit 1, "marker … has no stored output" and "stored output … is not marked" |
 | `git grep -n "/Users/" -- README.md README.ko.md TESTING.md SECURITY.md docs \| grep -v "/Users/you" \| wc -l` | 0 (the account name of this Mac occurs 0 times in those files) |
+
+## R. 2026-12-17, `fetchModels` stops after a request that timed out (card k55)
+
+`fetchModels` (`src/Sources/claude-switch/HTTPKit.swift`) asks `GET /v1/models` with up to three header sets
+(`x-api-key`, Bearer, none). An answer with another status than 200 moves on to the next set. A request
+that ends by timeout (`HTTPResp.timedOut`, `URLError.timedOut` or the semaphore wait) ends the loop, since a
+server that sent nothing for 5 s will send nothing to the next set. Run on the Mac Studio with
+`zsh tests/probe_models_timeout.sh <binary> <label> <empty folder> 2`, a build of ab7f8c3 and a build of card k55; the timeout of 5 s
+is unchanged.
+
+| case (mock) | command | before, ms | after, ms | exit code |
+|---|---|---|---|---|
+| engine does not answer, one file | `local command strata` | 15024 | 5016 | 69 both |
+| engine does not answer, two files | `backend-key strata --for <URL>` | 30036 | 10018 | 0 both |
+| engine does not answer, one file | `backend-key strata --for <URL>` | 6 | 6 | 0 both |
+| engine answers 401 | `local command strata` | 16 | 16 | 69 both |
+| engine answers, live key | `local command strata` | 17 to 137 | 17 to 147 | 0 both |
+| nothing listens | `local command strata` | 15 | 15 | 69 both |
+
+An engine that answers 401 to `x-api-key` and 200 to Bearer: both builds list `mock-model`
+(the mock saw one request per header set, in that order). Broken on purpose: the line `if r.timedOut { break }`
+commented out gave 15 s again for `local command strata` on the unanswering engine `backend-key` with one instance file does not
+call `fetchModels`, so its time did not change. `zsh tests/gen_doc_outputs.sh <binary> check` exited 0.
 
 ## H. 2026-11-18, the images in `docs/assets/`
 

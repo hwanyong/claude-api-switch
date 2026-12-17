@@ -4,6 +4,9 @@ struct HTTPResp {
     var status: Int = 0
     var data: Data = Data()
     var error: String?
+    /// The request ended because no answer came within `timeout` (the connection was made or the
+    /// peer was silent), as opposed to an answer with a status or a refused connection.
+    var timedOut = false
 }
 
 func httpRequest(_ urlString: String,
@@ -31,6 +34,7 @@ func httpRequest(_ urlString: String,
     let task = session.dataTask(with: req) { data, response, error in
         if let e = error {
             resp.error = e.localizedDescription
+            resp.timedOut = (e as? URLError)?.code == .timedOut
         } else if let http = response as? HTTPURLResponse {
             resp.status = http.statusCode
             resp.data = data ?? Data()
@@ -41,6 +45,7 @@ func httpRequest(_ urlString: String,
     if sem.wait(timeout: .now() + timeout + 2) == .timedOut {
         task.cancel()
         resp.error = "timeout"
+        resp.timedOut = true
     }
     session.finishTasksAndInvalidate()
     return resp
@@ -66,6 +71,9 @@ func parseModels(_ data: Data) -> [ModelInfo] {
 }
 
 /// GET /v1/models. Tries auth styles: x-api-key + anthropic-version, bearer + anthropic-version, none.
+/// A style that answers with a status other than 200 (401, 403) moves on to the next. An attempt that
+/// times out ends the loop: a server that sent nothing for `timeout` seconds to one header will send
+/// nothing to the next, and each attempt would cost the full `timeout` (15 s for three).
 func fetchModels(base: String, token: String?) -> (ok: Bool, models: [ModelInfo], status: Int, error: String?) {
     let url = base.hasSuffix("/") ? String(base.dropLast()) + "/v1/models" : base + "/v1/models"
     var attempts: [[String: String]] = []
@@ -81,6 +89,7 @@ func fetchModels(base: String, token: String?) -> (ok: Bool, models: [ModelInfo]
         if r.status == 200 {
             return (true, parseModels(r.data), 200, nil)
         }
+        if r.timedOut { break }
     }
     return (false, [], last.status, last.error ?? "http \(last.status)")
 }
