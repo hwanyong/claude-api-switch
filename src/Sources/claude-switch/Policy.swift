@@ -238,6 +238,16 @@ func derivePolicy(kind: BackendKind, model: String?, modelWindow: Int?,
     return p
 }
 
+/// The message for a missing residency budget names the source that backend's residency is read
+/// from: Strata's engine log, oMLX's /health and server.log; the other local backends have none.
+private func noResidencyKey(_ k: BackendKind) -> String {
+    switch k {
+    case .strata: return "policy.noresidency"
+    case .omlx: return "policy.noresidency.omlx"
+    default: return "policy.noresidency.unmeasured"
+    }
+}
+
 private func buildWarnings(_ p: inout ContextPolicy) {
     let r = p.resident
     if p.isLocal {
@@ -245,7 +255,7 @@ private func buildWarnings(_ p: inout ContextPolicy) {
             p.warnings.append(PolicyWarning(level: .caution, text: T("policy.nowindow")))
         }
         if r?.budgetTokens == nil {
-            p.warnings.append(PolicyWarning(level: .info, text: T("policy.noresidency")))
+            p.warnings.append(PolicyWarning(level: .info, text: T(noResidencyKey(p.kind))))
         }
     }
     if !p.autoCompactEnabled && p.isLocal {

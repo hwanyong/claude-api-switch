@@ -67,9 +67,11 @@ func placeholderToken(for kind: BackendKind) -> String {
     kind.rawValue
 }
 
-/// Residency numbers for the running engine (log tail + engine args).
+/// Residency numbers for the running engine (log tail + engine args). The engine is the instance
+/// whose key GET /v1/models accepts (`liveStrataInstance`), the one `discoverStrata` picks; a
+/// file left behind by an engine that ended has no live engine and its log is not read.
 func strataResidency() -> Residency? {
-    guard let inst = strataInstances().first, let log = inst.logPath else { return nil }
+    guard let (inst, _) = liveStrataInstance(among: strataInstances()), let log = inst.logPath else { return nil }
     return strataResidency(logPath: log, maxContext: inst.maxContext)
 }
 
