@@ -35,7 +35,7 @@ for k in ${(k)PORT}; do
   python3 -I $REPO/tests/mock_cred_origin.py ${PORT[$k]} $k $T/keys.tsv $T/mock.log & pids+=($!)
 done
 trap "kill $pids 2>/dev/null" EXIT
-sleep 1
+python3 -I $REPO/tests/wait_port.py ${(v)PORT} || exit 1
 at() { print -r -- http://127.0.0.1:${PORT[$1]}; }
 
 print -r -- '{"ClaudeAPISwitch.console":"'${KEY[console]}'"}' > $T/kc

@@ -30,7 +30,7 @@ for k in lmstudio custom; do
 done
 cut -f2 $T/keys.tsv > $T/keys.only
 trap "kill $pids 2>/dev/null" EXIT
-sleep 1
+python3 -I $REPO/tests/wait_port.py ${(v)PORT} || exit 1
 at() { print -r -- http://127.0.0.1:${PORT[$1]}; }
 
 print -r -- "#!/bin/sh

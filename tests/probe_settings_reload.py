@@ -39,7 +39,10 @@ def free_port():
 ports = {"A": free_port(), "B": free_port()}
 mocks = [subprocess.Popen([sys.executable, "-I", f"{here}/mock_cred_origin.py", str(port), name, f"{work}/keys.tsv", log])
          for name, port in ports.items()]
-time.sleep(1)
+if subprocess.run([sys.executable, "-I", f"{here}/wait_port.py", *map(str, ports.values())]).returncode:
+    for mock in mocks:
+        mock.kill()
+    sys.exit(1)
 base = {name: f"http://127.0.0.1:{port}" for name, port in ports.items()}
 
 

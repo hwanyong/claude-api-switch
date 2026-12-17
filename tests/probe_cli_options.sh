@@ -16,7 +16,7 @@ printf 'K\t%s\n' $K > $T/keys.tsv
 python3 -I $R/mock_cred_origin.py $P B $T/keys.tsv $T/mock.log &
 M=$!
 trap "kill $M" EXIT
-sleep 1
+python3 -I $R/wait_port.py $P || exit 1
 for v in ${(k)parameters[(I)ANTHROPIC_*|CLAUDE*]}; do unset $v; done
 export CLAUDE_CONFIG_DIR=$T/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 print -r -- '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:'$P'","ANTHROPIC_AUTH_TOKEN":"'$K'"}}' > $T/p.json

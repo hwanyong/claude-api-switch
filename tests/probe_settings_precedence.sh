@@ -22,7 +22,7 @@ A=http://127.0.0.1:$PA B=http://127.0.0.1:$PB
 python3 -I $REPO/tests/mock_cred_origin.py $PA A $T/keys.tsv $T/mock.log & MA=$!
 python3 -I $REPO/tests/mock_cred_origin.py $PB B $T/keys.tsv $T/mock.log & MB=$!
 trap "kill $MA $MB 2>/dev/null" EXIT
-sleep 1
+python3 -I $REPO/tests/wait_port.py $PA $PB || exit 1
 # The shell that runs this script may carry a gateway or a credential of its own.
 for v in ${(k)parameters[(I)ANTHROPIC_*|CLAUDE_CODE_*|CLAUDECODE]}; do unset $v; done
 export CLAUDE_CONFIG_DIR=$T/claude CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1

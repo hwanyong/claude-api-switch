@@ -24,7 +24,7 @@ cut -f2 $T/keys.tsv > $T/keys.only
 print -r -- '{"ClaudeAPISwitch.console":"'$KC'"}' > $T/kc
 python3 -I $REPO/tests/mock_cred_origin.py $PA A $T/keys.tsv $T/mock.log & MA=$!
 trap "kill $MA 2>/dev/null" EXIT
-sleep 1
+python3 -I $REPO/tests/wait_port.py $PA || exit 1
 export CLAUDE_CONFIG_DIR=$CFG CLAUDE_SWITCH_APPSUPPORT_DIR="$APP" CLAUDE_SWITCH_OMLX_HOME=$T/omlx \
   CODEX_HOME=$T/codex CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata CLAUDE_SWITCH_KEYCHAIN_FILE=$T/kc \
   CLAUDE_SWITCH_CONSOLE_BASE=$A

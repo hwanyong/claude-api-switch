@@ -17,11 +17,7 @@ inst() {  # inst <port>: the instance file body, padded to about 20 KB like an a
 }
 mock() {  # mock <port> <delay ms>: starts the mock, waits until it accepts a connection
   python3 -I $REPO/tests/mock_strata_models.py $1 $2 $T/mock.log 2>>$T/mock.err & MOCK=$!
-  python3 -I -c 'import socket,sys,time
-for _ in range(400):
-    try: socket.create_connection(("127.0.0.1",int(sys.argv[1])),0.05).close(); sys.exit(0)
-    except OSError: time.sleep(0.01)
-sys.exit(1)' $1 || echo "mock on $1 did not start" >&2
+  python3 -I $REPO/tests/wait_port.py $1 || exit 1
 }
 # codes <name> <runs>: runs `local command strata` (the function `profile` calls, docs/04 4.5.1) and
 # counts its error codes; for conditions that change between a failed `profile` and a second call.
@@ -73,18 +69,21 @@ python3 -I $REPO/tests/mock_strata_models.py $P 0 $T/mock.log 2>>$T/mock.err & M
 run "mock started, no wait before the run" 1
 kill $MOCK; wait $MOCK 2>/dev/null
 
-# The fixed `sleep 1` of tests/probe_key_binding.sh, tests/probe_file_modes.sh and
-# tests/probe_profile_dir.sh, with a mock that starts listening <late> seconds after it is started.
+# A mock that starts listening <late> seconds after it is started, with the fixed `sleep 1` the probe
+# scripts had before card k50 (a reproduction of that wait, so this `sleep 1` stays) and with
+# tests/wait_port.py, which the probe scripts use now.
 for late in 0.8 1.5; do
-  fail=0
-  for i in 1 2 3; do
-    P=$(free_port); inst $P > $T/strata/p.json
-    (sleep $late; exec python3 -I $REPO/tests/mock_strata_models.py $P 0 $T/mock.log 2>>$T/mock.err) & MOCK=$!
-    sleep 1
-    $BIN profile strata > $T/out 2>&1 || fail=$((fail+1))
-    kill $MOCK; wait $MOCK 2>/dev/null
+  for how in "sleep 1" "wait_port.py"; do
+    fail=0
+    for i in 1 2 3; do
+      P=$(free_port); inst $P > $T/strata/p.json
+      (sleep $late; exec python3 -I $REPO/tests/mock_strata_models.py $P 0 $T/mock.log 2>>$T/mock.err) & MOCK=$!
+      if [[ $how == wait_port.py ]]; then python3 -I $REPO/tests/wait_port.py $P || exit 1; else sleep 1; fi
+      $BIN profile strata > $T/out 2>&1 || fail=$((fail+1))
+      kill $MOCK; wait $MOCK 2>/dev/null
+    done
+    echo "| mock listens ${late} s after start, run after $how | 3 | $fail | - |"
   done
-  echo "| mock listens ${late} s after start, run after sleep 1 | 3 | $fail | - |"
 done
 
 P=$(free_port); inst $P > $T/strata/p.json; mock $P 0

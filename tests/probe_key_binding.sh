@@ -23,7 +23,7 @@ print -r -- '{"ClaudeAPISwitch.console":"kc-unused"}' > $T/kc
 python3 -I $REPO/tests/mock_cred_origin.py $PA A $T/keys.tsv $T/mock.log & MA=$!
 python3 -I $REPO/tests/mock_cred_origin.py $PB B $T/keys.tsv $T/mock.log & MB=$!
 trap "kill $MA $MB 2>/dev/null" EXIT
-sleep 1
+python3 -I $REPO/tests/wait_port.py $PA $PB || exit 1
 export CLAUDE_CONFIG_DIR=$T/claude CLAUDE_SWITCH_APPSUPPORT_DIR=$T/app CLAUDE_SWITCH_OMLX_HOME=$T/omlx \
   CODEX_HOME=$T/codex CLAUDE_SWITCH_STRATA_INSTANCES=$T/strata CLAUDE_SWITCH_KEYCHAIN_FILE=$T/kc \
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1
