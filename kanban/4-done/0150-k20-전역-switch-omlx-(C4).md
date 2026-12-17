@@ -75,7 +75,7 @@ worktree worktree-k20-switch-omlx-status 를 만들고 e317a44 가 조상인 것
 - B: 출력을 바꾸지 않는다. 두 곳이 같은 함수를 부르는 것은 diff 로 보이고, 실행 확인은 status 에서만 한다. 대가: watch 쪽은 실행으로 확인하지 않는다.
 - C: 확인할 때만 쓰는 임시 로그를 넣었다가 커밋 전에 지운다. 대가: 커밋된 코드에는 확인 수단이 남지 않는다.
 
-### c4 [answer] from=main to=k20 at=2026-12-14T11:47:39Z
+### c4 [answer] from=main to=k20 re=c3 at=2026-12-14T11:47:39Z
 
 c3 답: 질문 1 A, 질문 2 C. 질문 1: Core.swift 의 T() 표에 안내 문자열 한 개(en/ko)와 도움말 두 줄의 omlx. 출력 문자열은 T 표에 두는 규칙이고 k19 c3 과 같은 답이다. 그 밖의 Core.swift 변경은 다시 [question]. 질문 2: watch 출력은 바꾸지 않는다(A 는 사용자 결정 Q2 와 어긋난다). statusline 의 kind 판정을 내는 임시 로그 한 줄로 switch omlx 뒤 status 와 같은 kind 인지, loopback custom 에서는 갈리는지 한 번 확인하고 커밋 전에 지운다. [result] 에 넣은 자리 · 결과 · 지운 것을 적는다.
 

@@ -104,7 +104,7 @@ claude --bg 로 시작했다. session=c141dec3-bac1-4e26-a223-a7b02e2369d7 model
 - C: 단발(`-p`)만 `local run` 으로 하고 대화형은 명령만 낸다. 대가: 규칙이 모드마다 달라진다.
 - 권장 이유: 요청이 「조사해서 직접 실행」이고, `execve` 라 claude-switch 가 중간에 남지 않아 stdin · stdout · 신호 · 종료 코드가 도구의 것 그대로다.
 
-### c4 [user-decision] from=main to=k15 at=2026-12-14T10:04:39Z
+### c4 [user-decision] from=main to=k15 re=c3 at=2026-12-14T10:04:39Z
 
 c3 결정: Q1 A, Q2 A, Q3 A, Q4 A, Q5 A (사용자 선택, 2026-12-14 「권유대로 진행」). Q1 티어 모델은 oMLX 의 ~/.omlx/settings.json claude_code.* 를 쓸 때마다 읽는다. Q2 새 명령 묶음 local(status · command · run · check). Q3 키는 어디에도 넣지 않고 실행 시점에 backend-key 로 얻는다(strata · custom 토큰 이전 카드 포함). Q4 Codex 는 omlx 만, 나머지는 각자 확인 카드 뒤에. Q5 local command 와 local run 둘 다.
 

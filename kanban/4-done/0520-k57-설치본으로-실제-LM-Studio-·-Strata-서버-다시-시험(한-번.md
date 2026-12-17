@@ -61,7 +61,7 @@ claude --bg 로 시작했다. session=048c3224-f763-4148-8131-ccd6f6216f6f model
 - 여유 메모리 91%. ~/.claude/settings.json sha256 앞 16자 115520c595bc7c3b.
 선택지: (A) Bionic.app 과 Strata.app 을 사용자가 띄운 뒤 알려 주면 LM Studio -> Strata 순서로 진행(권장: 지시대로 내가 앱을 띄우지 않음, 대가는 대기). (B) lms 헤드리스 서비스로 LM Studio 만 먼저 시험(Bionic 없이 lms load/unload 가 동작하나 k49 와 환경이 다름), Strata 는 앱이 뜰 때까지 보류. (C) 내가 두 앱을 띄움(사용자 화면에 창이 뜨고 지시와 어긋남). 답이 올 때까지 멈춘다.
 
-### c3 [user-decision] from=main to=k57 at=2026-12-17T10:08:18Z
+### c3 [user-decision] from=main to=k57 re=c2 at=2026-12-17T10:08:18Z
 
 c2 결정: (A). 사용자가 2026-12-17 에 Bionic(LM Studio)과 Strata 앱을 띄웠다. oMLX 는 꺼 둔 채로 둔다(이 시험에 쓰지 않는다). 본문의 차례대로 LM Studio -> 해제 확인 -> Strata -> 해제 확인으로 진행한다. 시작 전 상태 확인에서 이 카드가 올리지 않은 모델이 보이면 여전히 멈추고 [question] 으로 올린다.
 
@@ -72,7 +72,7 @@ c2 결정: (A). 사용자가 2026-12-17 에 Bionic(LM Studio)과 Strata 앱을 �
 - LM Studio: Bionic 떠 있음, lms ps --json = [] (0개). Strata: 앱 서버 pid 54877 떠 있음, 엔진 인스턴스 없음(12-09 날짜 stale 파일 1개는 그대로). 여유 메모리 78%.
 선택지: (A, 권장) MarkItDown 은 크기 0 인 보조 엔진(markitdown)이라 LM Studio·Strata 메모리 시험에 영향이 없다고 보고, 그대로 두고 진행하며 [result] 에 시작 전 상태로 적는다. 대가: 시작 전 세 서비스 모델 0개라는 지시 조건의 예외를 승인받는 것. (B) 사용자가 MarkItDown 을 해제한 뒤 알려 준다. 대가: 대기. 답이 올 때까지 멈춘다.
 
-### c5 [user-decision] from=main to=k57 at=2026-12-17T10:18:59Z
+### c5 [user-decision] from=main to=k57 re=c4 at=2026-12-17T10:18:59Z
 
 c4 결정: (A) MarkItDown 은 그대로 두고 진행한다(사용자 선택). 사용자 추가 지시: 「동시에 하지말고 하나씩 번갈아가면서 사용이 끝난 모델과 서비스는 종료해서 메모리를 아껴.」 그래서 차례를 이렇게 한다: (1) LM Studio 시험 → 모델 해제(lms unload) 확인 → Bionic 앱 종료(osascript -e 'quit app "Bionic"', 끝나지 않으면 [question]) → 프로세스가 없어진 것과 memory_pressure -Q 확인. (2) 그 뒤 Strata 시험 → 엔진 unload 확인 → Strata 앱 종료(osascript -e 'quit app "Strata"') → 앱 서버 프로세스가 없어진 것과 memory_pressure -Q 확인. oMLX 는 이 시험에 쓰지 않으므로 건드리지 않는다(종료하지 않는다). 앱을 다시 띄우는 일은 하지 않는다. [result] 에 각 단계의 여유 비율을 적는다.
 

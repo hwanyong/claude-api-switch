@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 4,
   "locale": "ko",
   "columns": [
     { "dir": "1-to-do", "status": "to-do", "types": ["task", "bug", "decision"] },

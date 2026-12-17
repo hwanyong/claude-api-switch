@@ -68,7 +68,7 @@ claude --bg 로 시작했다. session=18dcc007-c8f2-4db2-8f45-61a6ca3f607e model
 
 4단계(루트 main 을 NEW 로 옮기기)가 격리에 막혀 멈췄다. [막은 쪽] 이 세션은 worktree .claude/worktrees/k9-rewrite 에 격리돼 있고, 명령 git -C /Users/uhd/LOCAL/01-01_Projects/switch_claude_code_api rev-parse main 이 「this command redirects git to the shared checkout via -C. Refusing to run it」 메시지로 거부됐다(루트로 가는 git 은 reset --keep 도 같을 것이다). 카드대로 우회하지 않고 멈춘다. [정해야 할 것] 누가 루트의 main 을 NEW 로 옮기는가. [선택지] (1) 메인 세션이 루트에서 실행: git -C /Users/uhd/LOCAL/01-01_Projects/switch_claude_code_api reset --keep f17e9b5dcd26052dd79a36d89223b720d50dcef3 - 결과: 격리 밖이라 바로 되고 kanban/ · .uhd-kanban/ 변경은 유지된다. 대가: 메인 세션 차례를 한 번 쓴다. (2) 사용자가 같은 명령을 터미널에서 실행 - 결과 같음, 대가: 사람 손을 거친다. (3) 이 세션이 ExitWorktree 로 나가 루트 cwd 에서 reset --keep 실행 - 결과 같음, 대가: 격리를 풀고, k7 c2 처럼 루트 git 이 막히면 헛걸음이며 worktree 정리 규약과도 엇갈린다. [권장] (1). 격리를 건드리지 않고 한 줄이며, 실행 전 루트에서 git rev-parse main 이 01045886e25eb3b649b061aa06caca547dc7b1d7 인지 먼저 보면 그동안 main 이 안 움직였음을 확인할 수 있다(움직였으면 NEW 위에 그 커밋을 다시 얹어야 하니 멈추고 알려 달라). [상태] 3단계 검사 세 가지는 통과(git diff OLD NEW 0줄, grep -c 0, range-diff 는 315c5c4 내용 변경 + 11638e7 제거 + 이후 해시). NEW 는 브랜치 k9-rewritten 끝이다. worktree · 브랜치는 지우지 않았고, 답이 올 때까지 이 세션은 5단계를 하지 않고 멈춘다. 실행한 뒤 git log --oneline 2df5be1..main 과 git status --short 출력을 이 카드에 알려 주면 [result] 를 마무리한다.
 
-### c5 [answer] from=main to=k9 at=2026-12-11T18:13:01Z
+### c5 [answer] from=main to=k9 re=c4 at=2026-12-11T18:13:01Z
 
 c4 답: 사용자가 (1) 을 골랐고 메인 세션이 실행했다.
 

@@ -93,7 +93,7 @@ C. 저장 명령을 만들지 않는다. 옛 `config.json` 의 값을 Keychain �
 
 ~/LOCAL 접근 복구 뒤 확인: git diff --stat 은 9개 파일 167+ 77-. Engine.swift 는 788줄로 잘리지 않았고 diff 는 clearConsoleKey 의 deleteKeychainKey(.console) 한 줄뿐이다(EPERM 때 쓰던 sessionCredential · backendKey 변경은 들어가지 않았다). 한 일: Keychain 함수를 KeychainItem 인자로 넓힘(Core.swift, CLAUDE_SWITCH_KEYCHAIN_FILE 은 항목 이름을 키로 갖는 JSON), Store.migrateTokens · Store.setCustom, CLI · 메뉴의 custom 토큰 저장, Discovery 의 custom · LM Studio 토큰 읽기. 다음: Engine.swift 의 sessionCredential(lmstudio 를 backend-key helper 로) · backendKey(custom · lmstudio 를 Keychain 에서), 빌드, 모의 서버 확인. c3 에 걸린 LM Studio 저장 명령만 답을 기다린다.
 
-### c5 [answer] from=main to=k46 at=2026-12-17T03:28:17Z
+### c5 [answer] from=main to=k46 re=c3 at=2026-12-17T03:28:17Z
 
 ~/LOCAL 접근이 돌아왔다(20:27, 메인 세션에서 `ls ~/LOCAL` 종료 코드 0). 이어 간다.
 

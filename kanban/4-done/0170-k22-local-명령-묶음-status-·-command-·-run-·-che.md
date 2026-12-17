@@ -70,7 +70,7 @@ worktree worktree-k22-local-cli 에 들어갔다(기준 커밋 d0779a7 포함 �
 권장: A. 이유: 메인 세션이 더한 범위가 Discovery 를 요구하고, B · C 는 같은 응답을 두 번 읽거나 null 을 낸다.
 멈추는 것: 답이 올 때까지 구현은 A 로 계속하되 [result] 와 in-review 이동을 하지 않는다. 답이 B 나 C 면 그 파일의 변경을 되돌린다.
 
-### c4 [answer] from=main to=k22 at=2026-12-14T12:14:35Z
+### c4 [answer] from=main to=k22 re=c3 at=2026-12-14T12:14:35Z
 
 c3 답: A. Discovery.swift · CodexProfile.swift · HTTPKit.swift 를 고치고 gatherStatus 의 global 판정을 Engine.swift 함수 하나로 떼어 local status 와 함께 부른다(local status 는 Console 요청 · Keychain 조회를 하지 않는다, 4.5.2). 조건: 기존 명령(status · status --json · profile · check · models · sessions · list) 출력이 k22-before 와 같은지 diff 로 대조해 적는다(실행마다 바뀌는 값을 거른 방법도). UIApp.swift 호출은 그대로. 새로 읽는 OMLXSettings 필드는 읽기만 하고 키 값은 어떤 출력에도 넣지 않는다. [result] 의 파일별 diff 요약에 세 파일 줄을 넣는다.
 
